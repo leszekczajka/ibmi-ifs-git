@@ -1,0 +1,393 @@
+import * as vscode from "vscode";
+import * as posix from "path/posix";
+import { Credentials, Git, RefInfo } from "./git";
+import { CredentialManager } from "./credentials";
+import { GitContentProvider, toGitUri } from "./content";
+import { FileStatus, GroupId, groupStatus, RepoStatus } from "./status";
+
+export const SCM_ID = "ifsgit";
+
+/**
+ * Query Code for IBM i puts on URIs of writable stream files it opens (from the IFS Browser,
+ * "Open file" etc.). VS Code treats URIs with different queries as different files, so we use
+ * the same one to avoid opening a second editor for the same file.
+ */
+export const C4I_WRITABLE_QUERY = "readonly=false";
+
+export function streamfileUri(path: string, query = ""): vscode.Uri {
+  return vscode.Uri.from({ scheme: "streamfile", path, query });
+}
+
+/** All URI variants under which an IFS file may be open (used to refresh decorations). */
+export function streamfileUriVariants(path: string): vscode.Uri[] {
+  return ["", C4I_WRITABLE_QUERY, "readonly=true"].map(q => streamfileUri(path, q));
+}
+
+/** URI of an already open document for this IFS path (any query), or the Code for IBM i style URI. */
+export function editorUriFor(path: string): vscode.Uri {
+  const lower = path.toLowerCase();
+  const open = vscode.workspace.textDocuments.find(d => d.uri.scheme === "streamfile" && d.uri.path.toLowerCase() === lower);
+  return open?.uri ?? streamfileUri(path, C4I_WRITABLE_QUERY);
+}
+
+const LETTER_TOOLTIP: Record<string, string> = {
+  M: "Modified",
+  A: "Added",
+  D: "Deleted",
+  R: "Renamed",
+  C: "Copied",
+  T: "Type changed",
+  U: "Untracked",
+  "!": "Conflict",
+};
+
+export function letterDecoration(letter: string): vscode.FileDecoration {
+  const color = LETTER_COLOR[letter];
+  return new vscode.FileDecoration(letter, LETTER_TOOLTIP[letter] ?? letter, color ? new vscode.ThemeColor(color) : undefined);
+}
+
+const LETTER_COLOR: Record<string, string> = {
+  M: "gitDecoration.modifiedResourceForeground",
+  A: "gitDecoration.addedResourceForeground",
+  D: "gitDecoration.deletedResourceForeground",
+  R: "gitDecoration.renamedResourceForeground",
+  C: "gitDecoration.addedResourceForeground",
+  T: "gitDecoration.modifiedResourceForeground",
+  U: "gitDecoration.untrackedResourceForeground",
+  "!": "gitDecoration.conflictingResourceForeground",
+};
+
+export class Resource implements vscode.SourceControlResourceState {
+  readonly resourceUri: vscode.Uri;
+  readonly command: vscode.Command;
+  readonly decorations: vscode.SourceControlResourceDecorations;
+  readonly contextValue: string;
+
+  constructor(
+    readonly repository: Repository,
+    readonly group: GroupId,
+    readonly file: FileStatus,
+    readonly letter: string,
+  ) {
+    this.resourceUri = streamfileUri(posix.join(repository.root, file.path), C4I_WRITABLE_QUERY);
+    this.contextValue = letter;
+    const deleted = letter === "D";
+    this.decorations = {
+      strikeThrough: deleted,
+      faded: false,
+      tooltip: LETTER_TOOLTIP[letter] ?? letter,
+    };
+    this.command = { title: "Open", command: "ifsGit.openResource", arguments: [this] };
+  }
+
+  get relPath(): string {
+    return this.file.path;
+  }
+}
+
+/** One git repository living in the IFS. */
+export class Repository implements vscode.Disposable {
+  readonly sourceControl: vscode.SourceControl;
+  private readonly mergeGroup: vscode.SourceControlResourceGroup;
+  private readonly indexGroup: vscode.SourceControlResourceGroup;
+  private readonly workingTreeGroup: vscode.SourceControlResourceGroup;
+  private readonly untrackedGroup: vscode.SourceControlResourceGroup;
+  private readonly disposables: vscode.Disposable[] = [];
+  private readonly statusEmitter = new vscode.EventEmitter<void>();
+  /** Fires after every successful status refresh. */
+  readonly onDidChangeStatus = this.statusEmitter.event;
+
+  status: RepoStatus | undefined;
+  /**
+   * Branch and sync entries for the status bar. They are shown by the extension's own status bar
+   * items (not SourceControl.statusBarCommands): VS Code selects the "active" repository from the
+   * active editor only for file:// and vscode-remote:// files, never for IFS stream files.
+   */
+  statusCommands: vscode.Command[] = [];
+  private refreshing: Promise<void> | undefined;
+  private refreshPending = false;
+  private queue: Promise<unknown> = Promise.resolve();
+  lastRefresh = 0;
+
+  constructor(
+    readonly root: string,
+    private readonly git: Git,
+    private readonly content: GitContentProvider,
+    private readonly output: vscode.OutputChannel,
+    private readonly credentials: CredentialManager,
+  ) {
+    const name = posix.basename(root) || root;
+    // No rootUri on purpose: VS Code matches quick diff (gutter) providers to editors by rootUri
+    // including the URI query, and Code for IBM i opens files with varying queries
+    // (e.g. "?readonly=false"). provideOriginalResource filters by path itself.
+    this.sourceControl = vscode.scm.createSourceControl(SCM_ID, `IFS Git: ${name}`);
+    this.sourceControl.inputBox.placeholder = "Message (Ctrl+Enter to commit)";
+    this.sourceControl.acceptInputCommand = { title: "Commit", command: "ifsGit.commit", arguments: [this] };
+    this.sourceControl.quickDiffProvider = {
+      provideOriginalResource: (uri: vscode.Uri) => {
+        if (uri.scheme !== "streamfile" || !this.contains(uri.path)) return undefined;
+        const rel = this.relativePath(uri.path);
+        const tracked = this.status?.files.find(f => f.path === rel);
+        if (tracked && (tracked.kind === "untracked" || tracked.kind === "ignored")) return undefined;
+        return toGitUri(this.root, rel, "");
+      },
+    };
+
+    this.mergeGroup = this.sourceControl.createResourceGroup("merge", "Merge Changes");
+    this.indexGroup = this.sourceControl.createResourceGroup("index", "Staged Changes");
+    this.workingTreeGroup = this.sourceControl.createResourceGroup("workingTree", "Changes");
+    this.untrackedGroup = this.sourceControl.createResourceGroup("untracked", "Untracked Changes");
+    for (const g of [this.mergeGroup, this.indexGroup, this.workingTreeGroup, this.untrackedGroup]) {
+      g.hideWhenEmpty = true;
+    }
+    this.disposables.push(this.sourceControl, this.statusEmitter);
+  }
+
+  /**
+   * Whether `path` is inside this repository. The IFS "root" file system is case-insensitive,
+   * so paths typed by the user or opened from the IFS Browser may differ in case from git's root.
+   */
+  contains(path: string): boolean {
+    const p = path.toLowerCase();
+    const r = this.root.toLowerCase().replace(/\/+$/, "");
+    return p === r || p.startsWith(r + "/");
+  }
+
+  /** Path relative to the repository root (call only when {@link contains} is true). */
+  relativePath(path: string): string {
+    return path.substring(this.root.replace(/\/+$/, "").length + 1);
+  }
+
+  get hasHead(): boolean {
+    return !!this.status?.branch.oid;
+  }
+
+  get branchName(): string | undefined {
+    return this.status?.branch.head;
+  }
+
+  /** Re-read `git status`. Concurrent calls are coalesced. */
+  refresh(): Promise<void> {
+    if (this.refreshing) {
+      this.refreshPending = true;
+      return this.refreshing;
+    }
+    this.refreshing = (async () => {
+      try {
+        do {
+          this.refreshPending = false;
+          const status = await this.git.status(this.root);
+          this.apply(status);
+        } while (this.refreshPending);
+      } catch (e) {
+        this.output.appendLine(`Refresh failed for ${this.root}: ${errorText(e)}`);
+        throw e;
+      } finally {
+        this.lastRefresh = Date.now();
+        this.refreshing = undefined;
+      }
+    })();
+    return this.refreshing;
+  }
+
+  private apply(status: RepoStatus) {
+    this.status = status;
+    const groups: Record<GroupId, Resource[]> = { merge: [], index: [], workingTree: [], untracked: [] };
+    for (const entry of groupStatus(status.files)) {
+      groups[entry.group].push(new Resource(this, entry.group, entry.file, entry.letter));
+    }
+    const byPath = (a: Resource, b: Resource) => a.relPath.localeCompare(b.relPath);
+    this.mergeGroup.resourceStates = groups.merge.sort(byPath);
+    this.indexGroup.resourceStates = groups.index.sort(byPath);
+    this.workingTreeGroup.resourceStates = groups.workingTree.sort(byPath);
+    this.untrackedGroup.resourceStates = groups.untracked.sort(byPath);
+    this.sourceControl.count = groups.merge.length + groups.index.length + groups.workingTree.length + groups.untracked.length;
+
+    const branch = status.branch;
+    const head = branch.head ?? (branch.oid ? branch.oid.substring(0, 8) : "(no commits)");
+    this.sourceControl.inputBox.placeholder = `Message (Ctrl+Enter to commit on '${head}')`;
+    const sync = branch.upstream
+      ? `${branch.behind}↓ ${branch.ahead}↑`
+      : "Publish";
+    const name = posix.basename(this.root);
+    this.statusCommands = [
+      { title: `$(git-branch) ${head}`, command: "ifsGit.checkout", tooltip: `${name}: ${head} — checkout branch...\n${this.root}`, arguments: [this] },
+      {
+        title: branch.upstream ? `$(sync) ${sync}` : `$(cloud-upload) Publish`,
+        command: branch.upstream ? "ifsGit.sync" : "ifsGit.publish",
+        tooltip: branch.upstream ? `${name}: pull and push (${branch.upstream})` : `${name}: push '${head}' to the remote`,
+        arguments: [this],
+      },
+    ];
+    this.content.invalidate(this.root);
+    this.statusEmitter.fire();
+  }
+
+  /** Which of our groups is `group`, if any (VS Code passes the group object to group commands). */
+  groupIdOf(group: unknown): GroupId | undefined {
+    if (group === this.mergeGroup) return "merge";
+    if (group === this.indexGroup) return "index";
+    if (group === this.workingTreeGroup) return "workingTree";
+    if (group === this.untrackedGroup) return "untracked";
+    return undefined;
+  }
+
+  groupResources(id: GroupId): Resource[] {
+    const group = { merge: this.mergeGroup, index: this.indexGroup, workingTree: this.workingTreeGroup, untracked: this.untrackedGroup }[id];
+    return group.resourceStates as Resource[];
+  }
+
+  /**
+   * Run a git operation: serialized per repository, with progress in the SCM view,
+   * followed by a status refresh.
+   */
+  run<T>(title: string, op: () => Promise<T>, opts: { reloadEditors?: boolean } = {}): Promise<T> {
+    const task = this.queue.then(() =>
+      vscode.window.withProgress({ location: vscode.ProgressLocation.SourceControl, title }, async () => {
+        try {
+          return await op();
+        } finally {
+          await this.refresh().catch(() => undefined);
+          if (opts.reloadEditors) await reloadOpenEditors(this.root);
+        }
+      }),
+    );
+    this.queue = task.catch(() => undefined);
+    return task;
+  }
+
+  // ---- operations -------------------------------------------------------
+
+  stage(resources: Resource[]) {
+    return this.run("Staging", () => this.git.add(this.root, uniquePaths(resources)));
+  }
+
+  unstage(resources: Resource[]) {
+    return this.run("Unstaging", () => this.git.unstage(this.root, uniquePaths(resources), this.hasHead));
+  }
+
+  discard(resources: Resource[]) {
+    const untracked = resources.filter(r => r.file.kind === "untracked").map(r => r.relPath);
+    const tracked = resources.filter(r => r.file.kind !== "untracked").map(r => r.relPath);
+    return this.run("Discarding changes", async () => {
+      await this.git.discardTracked(this.root, tracked);
+      await this.git.cleanUntracked(this.root, untracked);
+    }, { reloadEditors: true });
+  }
+
+  commit(message: string, opts: { amend?: boolean; all?: boolean }) {
+    return this.run("Committing", () => this.git.commit(this.root, message, opts));
+  }
+
+  lastCommitMessage() {
+    return this.git.lastCommitMessage(this.root);
+  }
+
+  refs(): Promise<RefInfo[]> {
+    return this.git.refs(this.root);
+  }
+
+  checkout(ref: string) {
+    return this.run(`Checking out ${ref}`, () => this.git.checkout(this.root, ref), { reloadEditors: true });
+  }
+
+  checkoutTracking(remoteRef: string, localName: string) {
+    return this.run(`Checking out ${localName}`, () => this.git.checkoutTracking(this.root, remoteRef, localName), { reloadEditors: true });
+  }
+
+  createBranch(name: string) {
+    return this.run(`Creating branch ${name}`, () => this.git.createBranch(this.root, name, true));
+  }
+
+  private remote<T>(op: (creds?: Credentials) => Promise<T>): Promise<T> {
+    return this.credentials.withCredentials(this.root, op);
+  }
+
+  fetch() {
+    return this.run("Fetching", () => this.remote(c => this.git.fetch(this.root, c)));
+  }
+
+  pull() {
+    return this.run("Pulling", () => this.remote(c => this.git.pull(this.root, c)), { reloadEditors: true });
+  }
+
+  push() {
+    return this.run("Pushing", () => this.remote(c => this.git.push(this.root, undefined, c)));
+  }
+
+  async publish() {
+    const branch = this.branchName;
+    if (!branch) throw new Error("HEAD is detached; check out a branch first.");
+    const remotes = await this.git.remotes(this.root);
+    if (remotes.length === 0) throw new Error("The repository has no remote.");
+    let remote = remotes[0];
+    if (remotes.length > 1) {
+      const picked = await vscode.window.showQuickPick(remotes, { placeHolder: `Publish '${branch}' to remote...` });
+      if (!picked) return;
+      remote = picked;
+    }
+    return this.run(`Publishing ${branch}`, () => this.remote(c => this.git.push(this.root, { remote, branch }, c)));
+  }
+
+  sync() {
+    return this.run("Synchronizing", async () => {
+      await this.remote(c => this.git.pull(this.root, c));
+      await this.remote(c => this.git.push(this.root, undefined, c));
+    }, { reloadEditors: true });
+  }
+
+  stash(includeUntracked: boolean) {
+    return this.run("Stashing", () => this.git.stash(this.root, includeUntracked), { reloadEditors: true });
+  }
+
+  stashPop() {
+    return this.run("Applying stash", () => this.git.stashPop(this.root), { reloadEditors: true });
+  }
+
+  dispose() {
+    this.disposables.forEach(d => d.dispose());
+  }
+}
+
+function uniquePaths(resources: Resource[]): string[] {
+  const set = new Set<string>();
+  for (const r of resources) {
+    set.add(r.relPath);
+    if (r.file.origPath) set.add(r.file.origPath);
+  }
+  return [...set];
+}
+
+export function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * Code for IBM i does not notify VS Code about files changed on the server, so after
+ * operations that rewrite the work tree we reload open, unmodified editors of the repository.
+ */
+async function reloadOpenEditors(root: string) {
+  if (!vscode.workspace.getConfiguration("ifsGit").get<boolean>("reloadOpenEditors", true)) return;
+  const prefix = root.endsWith("/") ? root : root + "/";
+  const tabs = vscode.window.tabGroups.all.flatMap(g => g.tabs.map(tab => ({ tab, group: g })));
+  const targets = tabs.filter(({ tab }) =>
+    tab.input instanceof vscode.TabInputText &&
+    tab.input.uri.scheme === "streamfile" &&
+    tab.input.uri.path.startsWith(prefix) &&
+    !tab.isDirty);
+  if (targets.length === 0) return;
+
+  const previous = vscode.window.activeTextEditor;
+  for (const { tab, group } of targets) {
+    const uri = (tab.input as vscode.TabInputText).uri;
+    try {
+      await vscode.window.showTextDocument(uri, { viewColumn: group.viewColumn, preview: false, preserveFocus: false });
+      await vscode.commands.executeCommand("workbench.action.files.revert");
+    } catch {
+      // File may have been deleted by the operation; leave the tab alone.
+    }
+  }
+  if (previous) {
+    await vscode.window.showTextDocument(previous.document, { viewColumn: previous.viewColumn, preserveFocus: false });
+  }
+}

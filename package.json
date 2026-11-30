@@ -1,0 +1,444 @@
+{
+  "name": "ibmi-ifs-git",
+  "displayName": "IFS Git for IBM i",
+  "description": "Git Source Control for repositories cloned in the IFS on IBM i - runs git in PASE over the Code for IBM i SSH connection.",
+  "version": "0.3.0",
+  "publisher": "leszekczajka",
+  "author": {
+    "name": "Leszek Czajka"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/leszekczajka/ibmi-ifs-git.git"
+  },
+  "bugs": {
+    "url": "https://github.com/leszekczajka/ibmi-ifs-git/issues"
+  },
+  "homepage": "https://github.com/leszekczajka/ibmi-ifs-git#readme",
+  "icon": "images/icon.png",
+  "preview": true,
+  "pricing": "Free",
+  "galleryBanner": {
+    "color": "#104E68",
+    "theme": "dark"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "SCM Providers"
+  ],
+  "keywords": [
+    "ibmi",
+    "ibm i",
+    "as400",
+    "iseries",
+    "pase",
+    "ifs",
+    "git",
+    "scm",
+    "source control",
+    "code for ibm i"
+  ],
+  "extensionDependencies": [
+    "halcyontechltd.code-for-ibmi"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "ifsGit.openRepository",
+        "title": "Open Git Repository...",
+        "category": "IFS Git",
+        "icon": "$(repo)"
+      },
+      {
+        "command": "ifsGit.closeRepository",
+        "title": "Close Repository",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.refresh",
+        "title": "Refresh",
+        "category": "IFS Git",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "ifsGit.showOutput",
+        "title": "Show Git Output",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.openResource",
+        "title": "Open Changes",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.openFile",
+        "title": "Open File",
+        "category": "IFS Git",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "ifsGit.openHeadFile",
+        "title": "Open File (HEAD)",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.stage",
+        "title": "Stage Changes",
+        "category": "IFS Git",
+        "icon": "$(add)"
+      },
+      {
+        "command": "ifsGit.stageAll",
+        "title": "Stage All Changes",
+        "category": "IFS Git",
+        "icon": "$(add)"
+      },
+      {
+        "command": "ifsGit.unstage",
+        "title": "Unstage Changes",
+        "category": "IFS Git",
+        "icon": "$(remove)"
+      },
+      {
+        "command": "ifsGit.unstageAll",
+        "title": "Unstage All Changes",
+        "category": "IFS Git",
+        "icon": "$(remove)"
+      },
+      {
+        "command": "ifsGit.discard",
+        "title": "Discard Changes",
+        "category": "IFS Git",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "ifsGit.discardAll",
+        "title": "Discard All Changes",
+        "category": "IFS Git",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "ifsGit.commit",
+        "title": "Commit",
+        "category": "IFS Git",
+        "icon": "$(check)"
+      },
+      {
+        "command": "ifsGit.commitAmend",
+        "title": "Commit (Amend)",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.checkout",
+        "title": "Checkout to...",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.createBranch",
+        "title": "Create Branch...",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.fetch",
+        "title": "Fetch",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.pull",
+        "title": "Pull",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.push",
+        "title": "Push",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.publish",
+        "title": "Publish Branch",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.sync",
+        "title": "Sync (Pull and Push)",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.stash",
+        "title": "Stash",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.stashIncludeUntracked",
+        "title": "Stash (Include Untracked)",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.stashPop",
+        "title": "Pop Latest Stash",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.forgetCredentials",
+        "title": "Forget Saved Credentials",
+        "category": "IFS Git"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "ifsGit.openResource",
+          "when": "false"
+        },
+        {
+          "command": "ifsGit.openFile",
+          "when": "false"
+        },
+        {
+          "command": "ifsGit.openHeadFile",
+          "when": "false"
+        },
+        {
+          "command": "ifsGit.stage",
+          "when": "false"
+        },
+        {
+          "command": "ifsGit.unstage",
+          "when": "false"
+        },
+        {
+          "command": "ifsGit.discard",
+          "when": "false"
+        },
+        {
+          "command": "ifsGit.discardAll",
+          "when": "false"
+        }
+      ],
+      "scm/title": [
+        {
+          "command": "ifsGit.commit",
+          "group": "navigation@1",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.refresh",
+          "group": "navigation@2",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.pull",
+          "group": "1_sync@1",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.push",
+          "group": "1_sync@2",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.sync",
+          "group": "1_sync@3",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.fetch",
+          "group": "1_sync@4",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.checkout",
+          "group": "2_branch@1",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.createBranch",
+          "group": "2_branch@2",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.commitAmend",
+          "group": "3_commit@1",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.stash",
+          "group": "4_stash@1",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.stashIncludeUntracked",
+          "group": "4_stash@2",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.stashPop",
+          "group": "4_stash@3",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.showOutput",
+          "group": "9_repo@2",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.closeRepository",
+          "group": "9_repo@3",
+          "when": "scmProvider == ifsgit"
+        }
+      ],
+      "scm/resourceGroup/context": [
+        {
+          "command": "ifsGit.stageAll",
+          "group": "inline@2",
+          "when": "scmProvider == ifsgit && scmResourceGroup =~ /^(workingTree|untracked|merge)$/"
+        },
+        {
+          "command": "ifsGit.discardAll",
+          "group": "inline@1",
+          "when": "scmProvider == ifsgit && scmResourceGroup =~ /^(workingTree|untracked)$/"
+        },
+        {
+          "command": "ifsGit.unstageAll",
+          "group": "inline@1",
+          "when": "scmProvider == ifsgit && scmResourceGroup == index"
+        },
+        {
+          "command": "ifsGit.stageAll",
+          "group": "1_modification",
+          "when": "scmProvider == ifsgit && scmResourceGroup =~ /^(workingTree|untracked|merge)$/"
+        },
+        {
+          "command": "ifsGit.discardAll",
+          "group": "1_modification",
+          "when": "scmProvider == ifsgit && scmResourceGroup =~ /^(workingTree|untracked)$/"
+        },
+        {
+          "command": "ifsGit.unstageAll",
+          "group": "1_modification",
+          "when": "scmProvider == ifsgit && scmResourceGroup == index"
+        }
+      ],
+      "scm/resourceState/context": [
+        {
+          "command": "ifsGit.openFile",
+          "group": "inline@1",
+          "when": "scmProvider == ifsgit && scmResourceState != D"
+        },
+        {
+          "command": "ifsGit.discard",
+          "group": "inline@2",
+          "when": "scmProvider == ifsgit && scmResourceGroup =~ /^(workingTree|untracked)$/"
+        },
+        {
+          "command": "ifsGit.stage",
+          "group": "inline@3",
+          "when": "scmProvider == ifsgit && scmResourceGroup =~ /^(workingTree|untracked|merge)$/"
+        },
+        {
+          "command": "ifsGit.unstage",
+          "group": "inline@3",
+          "when": "scmProvider == ifsgit && scmResourceGroup == index"
+        },
+        {
+          "command": "ifsGit.openFile",
+          "group": "navigation@1",
+          "when": "scmProvider == ifsgit && scmResourceState != D"
+        },
+        {
+          "command": "ifsGit.openHeadFile",
+          "group": "navigation@2",
+          "when": "scmProvider == ifsgit && scmResourceGroup != untracked"
+        },
+        {
+          "command": "ifsGit.stage",
+          "group": "1_modification@1",
+          "when": "scmProvider == ifsgit && scmResourceGroup =~ /^(workingTree|untracked|merge)$/"
+        },
+        {
+          "command": "ifsGit.unstage",
+          "group": "1_modification@1",
+          "when": "scmProvider == ifsgit && scmResourceGroup == index"
+        },
+        {
+          "command": "ifsGit.discard",
+          "group": "1_modification@2",
+          "when": "scmProvider == ifsgit && scmResourceGroup =~ /^(workingTree|untracked)$/"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "ifsGit.openRepository",
+          "group": "ifsgit@1",
+          "when": "view == ifsBrowser && viewItem =~ /^(directory|shortcut)/"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "IFS Git for IBM i",
+      "properties": {
+        "ifsGit.gitPath": {
+          "type": "string",
+          "default": "/QOpenSys/pkgs/bin/git",
+          "description": "Full path to git in PASE on the IBM i."
+        },
+        "ifsGit.extraPath": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "/QOpenSys/pkgs/bin"
+          ],
+          "description": "Directories prepended to PATH when running git (git needs its helpers such as ssh on PATH)."
+        },
+        "ifsGit.autoDetect": {
+          "type": "boolean",
+          "default": true,
+          "description": "When a stream file is opened, check whether it is inside a git repository and open that repository automatically."
+        },
+        "ifsGit.autoRefreshInterval": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "description": "Refresh the status of open repositories every N seconds (0 = only on save, on window focus and after git operations)."
+        },
+        "ifsGit.enableSmartCommit": {
+          "type": "boolean",
+          "default": false,
+          "description": "Commit all changes when there are no staged changes, without asking."
+        },
+        "ifsGit.reloadOpenEditors": {
+          "type": "boolean",
+          "default": true,
+          "description": "After checkout, pull, discard or stash, reload open (unmodified) editors of the repository so they show the new content from the IFS."
+        },
+        "ifsGit.rememberCredentials": {
+          "type": "boolean",
+          "default": true,
+          "description": "Remember the username and password/token entered for a git remote in VS Code's secret storage (OS credential manager). Credentials are never stored on the IBM i."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --platform=node --target=node18 --external:vscode --outfile=dist/extension.js --sourcemap",
+    "typecheck": "tsc --noEmit",
+    "test": "esbuild test/git.test.ts --bundle --platform=node --outfile=out/git.test.js --log-level=warning && esbuild test/extension.test.ts --bundle --platform=node --alias:vscode=./test/vscode-mock.ts --outfile=out/extension.test.js --log-level=warning && node --test out/git.test.js out/extension.test.js",
+    "package": "npm run typecheck && npm test && npm run build && vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "~1.90.0",
+    "@vscode/vsce": "^3.0.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.0"
+  }
+}

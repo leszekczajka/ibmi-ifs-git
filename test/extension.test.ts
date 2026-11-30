@@ -1,0 +1,293 @@
+/**
+ * Runs the extension against the vscode mock and a fake Code for IBM i whose
+ * sendCommand executes commands locally (like PASE would over SSH).
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, execSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as vscode from "vscode";
+import { activate } from "../src/extension";
+
+const mock = vscode as any;
+const rec = mock.recorded;
+
+function fakeSendCommand(opts: { command: string; directory?: string; stdin?: string; onStdout?: (b: Buffer) => void; onStderr?: (b: Buffer) => void }) {
+  return new Promise<any>((resolve) => {
+    const child = spawn("/bin/sh", ["-c", opts.command], { cwd: opts.directory });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", d => { opts.onStdout?.(d); stdout += d; });
+    child.stderr.on("data", d => { opts.onStderr?.(d); stderr += d; });
+    child.on("close", code => resolve({ code, stdout: stdout.trim(), stderr: stderr.trim() }));
+    child.stdin.end(opts.stdin ?? "");
+  });
+}
+
+const subscribers: Record<string, Function[]> = {};
+const sentThroughC4i: string[] = [];
+const testHome = mkdtempSync(join(tmpdir(), "ifsgit-exthome-"));
+const withHome = (cmd: string) => `HOME=${testHome}; export HOME; ${cmd}`;
+const connection = {
+  currentHost: "devlab", currentUser: "PG_LESZEK",
+  // Code for IBM i logs command + stdin of sendCommand
+  sendCommand: (o: any) => { sentThroughC4i.push(o.command + "\n" + (o.stdin ?? "")); return fakeSendCommand({ ...o, command: withHome(o.command) }); },
+  // node-ssh client: cd + command, no logging
+  client: { execCommand: (command: string, o: any) => fakeSendCommand({ command: withHome(command), directory: o.cwd, stdin: o.stdin, onStdout: o.onStdout, onStderr: o.onStderr }) },
+  getConfig: () => ({ homeDirectory: "/home" }),
+};
+mock.fakeExtensions.set("halcyontechltd.code-for-ibmi", {
+  isActive: true,
+  exports: {
+    instance: {
+      getConnection: () => connection,
+      subscribe: (_c: any, event: string, _n: string, fn: Function) => { (subscribers[event] ??= []).push(fn); },
+    },
+  },
+});
+
+const globalStateData: Record<string, any> = {};
+const secrets = new Map<string, string>();
+const context: any = {
+  subscriptions: [],
+  secrets: {
+    get: async (k: string) => secrets.get(k),
+    store: async (k: string, v: string) => { secrets.set(k, v); },
+    delete: async (k: string) => { secrets.delete(k); },
+  },
+  globalState: {
+    get: (k: string, d: any) => globalStateData[k] ?? d,
+    update: async (k: string, v: any) => { globalStateData[k] = v; },
+  },
+};
+
+const run = (id: string, ...args: any[]) => vscode.commands.executeCommand(id, ...args);
+const branchItem = () => rec.statusItems.find((i: any) => i.id === "ifsGit.branch");
+const branchText = () => (branchItem()?.visible ? branchItem().text : "");
+const tick = () => new Promise(r => setTimeout(r, 50));
+
+test("extension end-to-end with fake Code for IBM i", async () => {
+  rec.config["ifsGit.gitPath"] = "git";
+  const dir = mkdtempSync(join(tmpdir(), "ifsgit-ext-"));
+  execSync("git init -q -b main && git config user.email t@t && git config user.name T && echo one > a.js && git add . && git commit -qm init", { cwd: dir });
+
+  await activate(context);
+  assert.ok(rec.commands.has("ifsGit.commit"));
+
+  // Open repository through the input box
+  rec.inputBoxAnswers.push(dir);
+  await run("ifsGit.openRepository");
+  assert.equal(rec.sourceControls.length, 1, JSON.stringify(rec.messages));
+  const sc = rec.sourceControls[0];
+  assert.equal(sc.rootUri, undefined);
+  assert.match(sc.label, /IFS Git: ifsgit-ext-/);
+  assert.deepEqual(globalStateData["ifsGit.repositories"], { "devlab|PG_LESZEK": [dir] });
+  const group = (id: string) => sc.groups.find((g: any) => g.id === id);
+  assert.equal(sc.count, 0);
+  assert.match(branchText(), /main/);
+
+  // Change files, refresh
+  writeFileSync(join(dir, "a.js"), "two\n");
+  writeFileSync(join(dir, "b.js"), "new\n");
+  await run("ifsGit.refresh", sc);
+  assert.equal(group("workingTree").resourceStates.length, 1);
+  assert.equal(group("untracked").resourceStates.length, 1);
+  assert.equal(sc.count, 2);
+  const aRes = group("workingTree").resourceStates[0];
+  assert.equal(aRes.resourceUri.scheme, "streamfile");
+  assert.equal(aRes.resourceUri.path, join(dir, "a.js"));
+
+  // Decorations
+  const deco = rec.decorationProviders[0].provideFileDecoration(aRes.resourceUri);
+  assert.equal(deco.badge, "M");
+
+  // Quick diff original + content provider (index content)
+  const original = sc.quickDiffProvider.provideOriginalResource(aRes.resourceUri);
+  assert.equal(original.scheme, "ifsgit");
+  const content = await rec.contentProviders.get("ifsgit").provideTextDocumentContent(original);
+  assert.equal(content, "one\n");
+  assert.equal(sc.quickDiffProvider.provideOriginalResource(group("untracked").resourceStates[0].resourceUri), undefined);
+  // Editors opened by Code for IBM i carry a query; quick diff must work for every variant
+  for (const query of ["", "readonly=false", "readonly=true"]) {
+    const u = vscode.Uri.from({ scheme: "streamfile", path: join(dir, "a.js"), query });
+    assert.equal(sc.quickDiffProvider.provideOriginalResource(u)?.scheme, "ifsgit", query);
+  }
+  assert.equal(sc.quickDiffProvider.provideOriginalResource(vscode.Uri.from({ scheme: "streamfile", path: "/elsewhere/a.js" })), undefined);
+  assert.equal(aRes.resourceUri.query, "readonly=false");
+
+  // Open changes -> vscode.diff with index on the left
+  rec.executed.length = 0;
+  await run("ifsGit.openResource", aRes);
+  const diff = rec.executed.find((e: any) => e.id === "vscode.diff");
+  assert.ok(diff);
+  assert.equal(diff.args[1].path, join(dir, "a.js"));
+  assert.equal(diff.args[1].query, "readonly=false");
+  // If the file is already open (e.g. from IFS Browser), reuse that editor's URI
+  const openUri = vscode.Uri.from({ scheme: "streamfile", path: join(dir, "a.js"), query: "readonly=false&x=1" });
+  (vscode.workspace as any).textDocuments = [{ uri: openUri }];
+  rec.executed.length = 0;
+  await run("ifsGit.openResource", aRes);
+  assert.equal(rec.executed.find((e: any) => e.id === "vscode.diff").args[1], openUri);
+  (vscode.workspace as any).textDocuments = [];
+
+  // Stage one resource (VS Code passes clicked + selected array)
+  await run("ifsGit.stage", aRes, [aRes]);
+  assert.equal(group("index").resourceStates.length, 1);
+  assert.equal(group("workingTree").resourceStates.length, 0);
+
+  // Unstage via group command
+  await run("ifsGit.unstageAll", group("index"));
+  assert.equal(group("index").resourceStates.length, 0);
+
+  // Stage all from the untracked group
+  await run("ifsGit.stageAll", group("untracked"));
+  assert.equal(group("index").resourceStates.length, 1);
+
+  // Commit with only some staged: commits staged only
+  sc.inputBox.value = "add b";
+  await run("ifsGit.commit", sc);
+  assert.equal(sc.inputBox.value, "");
+  assert.equal(execSync("git log -1 --format=%s", { cwd: dir }).toString().trim(), "add b");
+  assert.equal(group("workingTree").resourceStates.length, 1);
+
+  // Smart commit prompt: nothing staged -> ask -> "Yes" stages all and commits
+  sc.inputBox.value = "commit all";
+  rec.warningAnswers.push("Yes");
+  await run("ifsGit.commit", sc);
+  assert.equal(sc.count, 0);
+  assert.equal(execSync("git log -1 --format=%s", { cwd: dir }).toString().trim(), "commit all");
+
+  // Discard with confirmation
+  writeFileSync(join(dir, "a.js"), "garbage\n");
+  await run("ifsGit.refresh", sc);
+  const res = group("workingTree").resourceStates[0];
+  rec.warningAnswers.push("Discard Changes");
+  await run("ifsGit.discard", res, [res]);
+  assert.equal(readFileSync(join(dir, "a.js"), "utf8"), "two\n");
+  assert.equal(sc.count, 0);
+
+  // Create branch & checkout via quick pick
+  rec.inputBoxAnswers.push("feature/test");
+  await run("ifsGit.createBranch", sc);
+  assert.match(branchText(), /feature\/test/);
+  rec.quickPickAnswers.push((items: any[]) => items.find(i => i.ref?.name === "main"));
+  await run("ifsGit.checkout", sc);
+  assert.match(branchText(), /\bmain\b/);
+
+  // Errors are reported, not thrown
+  rec.quickPickAnswers.push((items: any[]) => items.find(i => i.ref?.name === "feature/test"));
+  writeFileSync(join(dir, "a.js"), "dirty\n");
+  execSync("git checkout -q feature/test && git commit -qam 'conflicting' && git checkout -q main", { cwd: dir, stdio: "ignore" }); // a.js now dirty vs feature
+  writeFileSync(join(dir, "a.js"), "dirty again\n");
+  rec.messages.length = 0;
+  await run("ifsGit.checkout", sc);
+  assert.ok(rec.messages.some((m: any) => m.level === "error" && /IFS Git:/.test(m.text)), JSON.stringify(rec.messages));
+
+  // Disconnect closes, reconnect restores from persisted state
+  subscribers["disconnected"].forEach(f => f());
+  assert.equal(sc.disposed, true);
+  subscribers["connected"].forEach(f => f());
+  for (let i = 0; i < 100 && rec.sourceControls.length < 2; i++) await tick();
+  assert.equal(rec.sourceControls.length, 2);
+  assert.equal(rec.sourceControls[1].label, sc.label);
+
+  // Close repository removes it from persisted state
+  await run("ifsGit.closeRepository", rec.sourceControls[1]);
+  assert.deepEqual(globalStateData["ifsGit.repositories"], { "devlab|PG_LESZEK": [] });
+});
+
+test("remote operations ask for credentials once and remember them", async () => {
+  const { startGitHttpServer } = await import("./http-git-server");
+  const base = mkdtempSync(join(tmpdir(), "ifsgit-exthttp-"));
+  execSync("git init -q --bare -b main repo.git && git -C repo.git config http.receivepack true", { cwd: base });
+  const server = await startGitHttpServer(base, "leszek", "s3cret-PAT");
+  try {
+    const dir = mkdtempSync(join(tmpdir(), "ifsgit-extclient-"));
+    execSync(`git init -q -b main && git config user.email t@t && git config user.name T && echo a > a.txt && git add . && git commit -qm a && git remote add origin ${server.url}/repo.git`, { cwd: dir });
+    rec.inputBoxAnswers.push(dir);
+    await run("ifsGit.openRepository");
+    const sc = rec.sourceControls[rec.sourceControls.length - 1];
+
+    // First publish: auth failure -> asks username + password -> succeeds
+    rec.messages.length = 0;
+    rec.inputBoxAnswers.push("leszek", "s3cret-PAT");
+    await run("ifsGit.publish", sc);
+    assert.deepEqual(rec.messages.filter((m: any) => m.level === "error"), []);
+    assert.equal(rec.inputBoxAnswers.length, 0);
+    assert.equal(execSync("git rev-parse --abbrev-ref main@{upstream}", { cwd: dir }).toString().trim(), "origin/main");
+    assert.equal(JSON.parse(secrets.get(`ifsGit.credentials:${server.url}`)!).username, "leszek");
+
+    // Next push uses remembered credentials without asking
+    writeFileSync(join(dir, "a.txt"), "b\n");
+    execSync("git commit -qam b", { cwd: dir });
+    await run("ifsGit.push", sc);
+    assert.deepEqual(rec.messages.filter((m: any) => m.level === "error"), []);
+    assert.equal(execSync("git status -sb", { cwd: dir }).toString().includes("ahead"), false);
+
+    // The password never went through Code for IBM i's logged sendCommand
+    assert.ok(sentThroughC4i.length > 0);
+    assert.ok(sentThroughC4i.every(c => !c.includes("s3cret-PAT")));
+
+    // Wrong saved password -> asks again with the username prefilled; cancel -> error shown
+    secrets.set(`ifsGit.credentials:${server.url}`, JSON.stringify({ username: "leszek", password: "old" }));
+    // new manager state: forget the session cache via the command, then store a wrong one
+    await run("ifsGit.forgetCredentials");
+    assert.equal(secrets.size, 0);
+    secrets.set(`ifsGit.credentials:${server.url}`, JSON.stringify({ username: "leszek", password: "old" }));
+    rec.messages.length = 0;
+    rec.inputBoxAnswers.push(undefined);
+    await run("ifsGit.fetch", sc);
+    assert.ok(rec.messages.some((m: any) => m.level === "error" && /Authentication failed|could not read/i.test(m.text)), JSON.stringify(rec.messages));
+    assert.equal(secrets.has(`ifsGit.credentials:${server.url}`), false, "rejected credentials are forgotten");
+  } finally {
+    await server.close();
+  }
+});
+
+test("a stale lock file is reported with an offer to delete it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ifsgit-extlock-"));
+  execSync("git init -q -b main && git config user.email t@t && git config user.name T && echo a > a.txt && git add . && git commit -qm a && echo b > a.txt", { cwd: dir });
+  rec.inputBoxAnswers.push(dir);
+  await run("ifsGit.openRepository");
+  const sc = rec.sourceControls[rec.sourceControls.length - 1];
+  const res = sc.groups.find((g: any) => g.id === "workingTree").resourceStates[0];
+  writeFileSync(join(dir, ".git", "index.lock"), "");
+  rec.messages.length = 0;
+  rec.errorAnswers.push("Delete Lock File");
+  await run("ifsGit.stage", res, [res]);
+  assert.ok(rec.messages.some((m: any) => m.level === "error" && m.text.includes("index.lock")), JSON.stringify(rec.messages));
+  assert.equal(existsSync(join(dir, ".git", "index.lock")), false);
+  await run("ifsGit.stage", res, [res]);
+  assert.equal(sc.groups.find((g: any) => g.id === "index").resourceStates.length, 1);
+});
+
+test("status bar follows the repository of the active editor", async () => {
+  const a = mkdtempSync(join(tmpdir(), "ifsgit-sba-"));
+  const b = mkdtempSync(join(tmpdir(), "ifsgit-sbb-"));
+  execSync("git init -q -b alpha && git config user.email t@t && git config user.name T && echo a > a.txt && git add . && git commit -qm a", { cwd: a });
+  execSync("git init -q -b beta && git config user.email t@t && git config user.name T && echo b > b.txt && git add . && git commit -qm b", { cwd: b });
+  rec.inputBoxAnswers.push(a);
+  await run("ifsGit.openRepository");
+  assert.match(branchText(), /alpha/);
+  rec.inputBoxAnswers.push(b);
+  await run("ifsGit.openRepository");
+  assert.match(branchText(), /beta/);
+
+  const editorFor = (path: string) => ({ document: { uri: vscode.Uri.from({ scheme: "streamfile", path, query: "readonly=false" }) } });
+  rec.activeEditorListeners.forEach((l: any) => l(editorFor(join(a, "a.txt"))));
+  assert.match(branchText(), /alpha/);
+  rec.activeEditorListeners.forEach((l: any) => l(editorFor(join(b, "b.txt"))));
+  assert.match(branchText(), /beta/);
+  // Non-IFS editor: keep the last one
+  rec.activeEditorListeners.forEach((l: any) => l({ document: { uri: vscode.Uri.file("/tmp/x.txt") } }));
+  assert.match(branchText(), /beta/);
+  // Command on a repository's title bar selects it
+  const scA = rec.sourceControls.find((s: any) => s.label.endsWith(a.split("/").pop()));
+  await run("ifsGit.refresh", scA);
+  assert.match(branchText(), /alpha/);
+  assert.equal(branchItem().command.arguments[0].root, a);
+  // Closing the shown repository switches to another one
+  await run("ifsGit.closeRepository", scA);
+  assert.doesNotMatch(branchText(), /alpha/);
+});

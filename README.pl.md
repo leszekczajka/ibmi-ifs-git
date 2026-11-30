@@ -1,0 +1,69 @@
+# IFS Git for IBM i
+
+Panel **Source Control** w VS Code dla repozytoriów Git sklonowanych w IFS na IBM i (w PASE).
+Rozszerzenie korzysta z połączenia SSH z **Code for IBM i**: komendy `git` są wykonywane na IBM i,
+a pliki otwierane są przez system plików Code for IBM i (`streamfile:`).
+
+## Wymagania
+
+- VS Code 1.90 lub nowszy
+- rozszerzenie **Code for IBM i** (`halcyontechltd.code-for-ibmi`), połączone z IBM i
+- `git` w PASE (domyślnie `/QOpenSys/pkgs/bin/git`, z IBM i Open Source / `yum install git`)
+
+## Instalacja
+
+Extensions → menu `…` → **Install from VSIX…** → wybierz plik `ibmi-ifs-git-x.y.z.vsix`.
+
+## Użycie
+
+1. Połącz się z IBM i w Code for IBM i.
+2. Otwórz repozytorium na jeden ze sposobów:
+   - w **IFS Browser**: prawy przycisk na katalogu → **Open Git Repository...**
+   - `Ctrl+Shift+P` → **IFS Git: Open Git Repository...** i podaj ścieżkę w IFS
+   - po prostu otwórz plik z repozytorium – rozszerzenie samo wykryje repozytorium (ustawienie `ifsGit.autoDetect`)
+3. Pracuj w panelu Source Control jak zwykle: diff, stage/unstage, discard, commit, gałęzie, pull/push.
+
+Otwarte repozytoria są zapamiętywane per system i użytkownik i otwierane automatycznie po kolejnym połączeniu.
+
+## Funkcje
+
+- grupy: Merge Changes, Staged Changes, Changes, Untracked Changes
+- diff zmian (index ↔ plik w IFS, HEAD ↔ index), znaczniki zmian przy numerach linii (quick diff)
+- stage / unstage / discard pojedynczych plików i całych grup
+- commit (Ctrl+Enter), commit --amend, „smart commit” gdy nic nie jest staged
+- gałąź na pasku stanu: checkout (lokalne, zdalne, tagi), tworzenie gałęzi
+- fetch, pull, push, publish (push -u), sync (pull + push), stash / stash pop
+- litery statusu (M, A, D, U…) w Explorerze i na zakładkach edytora
+- po checkout/pull/discard/stash otwarte, niezmodyfikowane edytory są przeładowywane
+- log komend: **IFS Git: Show Git Output**
+
+## Ustawienia
+
+| Ustawienie | Domyślnie | Opis |
+|---|---|---|
+| `ifsGit.gitPath` | `/QOpenSys/pkgs/bin/git` | ścieżka do git w PASE |
+| `ifsGit.extraPath` | `["/QOpenSys/pkgs/bin"]` | katalogi dodawane na początek PATH |
+| `ifsGit.autoDetect` | `true` | wykrywanie repozytorium przy otwieraniu pliku |
+| `ifsGit.autoRefreshInterval` | `0` | odświeżanie co N sekund (0 = tylko po zapisie, po powrocie do okna i po operacjach) |
+| `ifsGit.enableSmartCommit` | `false` | commit wszystkich zmian bez pytania, gdy nic nie jest staged |
+| `ifsGit.reloadOpenEditors` | `true` | przeładowanie otwartych edytorów po operacjach zmieniających pliki |
+| `ifsGit.rememberCredentials` | `true` | zapamiętywanie danych logowania w magazynie haseł VS Code |
+
+## Uwierzytelnianie do zdalnego repozytorium
+
+`fetch`, `pull` i `push` wykonuje git na IBM i. Gdy zdalne repozytorium (HTTP/HTTPS) wymaga logowania,
+VS Code pyta o użytkownika i hasło lub PAT, a potem ponawia operację.
+
+- Dane trafiają do gita przez standardowe wejście komendy SSH i pomocniczy skrypt `GIT_ASKPASS`
+  (`~/.ifsgit-askpass-v1`, bez żadnych sekretów). Nie pojawiają się w treści komend, logach ani plikach na IBM i.
+- Są zapamiętywane w magazynie haseł VS Code (menedżer poświadczeń systemu) osobno dla każdego serwera
+  (ustawienie `ifsGit.rememberCredentials`). **IFS Git: Forget Saved Credentials** usuwa je.
+- Jeśli w PASE jest już skonfigurowany credential helper albo klucz SSH, działa on jak dotąd.
+
+## Ograniczenia
+
+- zmiany zrobione poza VS Code (np. `git pull` w terminalu PASE) widać po odświeżeniu: przycisk Refresh,
+  zapis pliku, powrót do okna VS Code albo `ifsGit.autoRefreshInterval`
+- brak: rozwiązywania konfliktów w edytorze 3-way, historii, blame, wyboru stasha
+- pliki muszą być w UTF-8 (typowe dla projektów Node.js); diff plików w EBCDIC nie jest obsługiwany
+- każde polecenie to komenda przez SSH, więc operacje są wolniejsze niż na lokalnym repozytorium

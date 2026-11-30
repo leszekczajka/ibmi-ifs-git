@@ -1,0 +1,144 @@
+/**
+ * Very small stand-in for the `vscode` module, enough to run the extension's
+ * activation and commands in Node (VS Code itself cannot be downloaded here).
+ */
+import { posix } from "node:path";
+
+export class EventEmitter<T> {
+  private listeners: ((e: T) => void)[] = [];
+  event = (listener: (e: T) => void) => {
+    this.listeners.push(listener);
+    return { dispose: () => { this.listeners = this.listeners.filter(l => l !== listener); } };
+  };
+  fire(e: T) { this.listeners.forEach(l => l(e)); }
+  dispose() { this.listeners = []; }
+}
+
+export class Uri {
+  private constructor(readonly scheme: string, readonly path: string, readonly query: string, readonly fragment: string) {}
+  static from(c: { scheme: string; path?: string; query?: string; fragment?: string }) {
+    return new Uri(c.scheme, c.path ?? "", c.query ?? "", c.fragment ?? "");
+  }
+  static file(p: string) { return new Uri("file", p, "", ""); }
+  with(c: { scheme?: string; path?: string; query?: string }) {
+    return new Uri(c.scheme ?? this.scheme, c.path ?? this.path, c.query ?? this.query, this.fragment);
+  }
+  toString() { return `${this.scheme}:${this.path}${this.query ? "?" + this.query : ""}${this.fragment ? "#" + this.fragment : ""}`; }
+}
+
+export class ThemeColor { constructor(readonly id: string) {} }
+export class FileDecoration { constructor(readonly badge?: string, readonly tooltip?: string, readonly color?: ThemeColor) {} }
+export class TabInputText { constructor(readonly uri: Uri) {} }
+export enum ProgressLocation { SourceControl = 1, Window = 10, Notification = 15 }
+export enum QuickPickItemKind { Separator = -1, Default = 0 }
+export enum ConfigurationTarget { Global = 1 }
+export enum StatusBarAlignment { Left = 1, Right = 2 }
+
+// ---- recorded state -----------------------------------------------------------
+export const recorded = {
+  commands: new Map<string, (...args: any[]) => any>(),
+  executed: [] as { id: string; args: any[] }[],
+  sourceControls: [] as any[],
+  messages: [] as { level: string; text: string }[],
+  quickPickAnswers: [] as ((items: any[]) => any)[],
+  inputBoxAnswers: [] as (string | undefined)[],
+  warningAnswers: [] as (string | undefined)[],
+  errorAnswers: [] as (string | undefined)[],
+  config: {} as Record<string, any>,
+  contentProviders: new Map<string, any>(),
+  decorationProviders: [] as any[],
+  statusItems: [] as any[],
+  activeEditorListeners: [] as ((e: any) => void)[],
+};
+
+class ResourceGroup {
+  resourceStates: any[] = [];
+  hideWhenEmpty = false;
+  constructor(readonly id: string, readonly label: string) {}
+  dispose() {}
+}
+
+export const scm = {
+  createSourceControl(id: string, label: string, rootUri?: Uri) {
+    const sc: any = {
+      id, label, rootUri, count: 0, statusBarCommands: [], quickDiffProvider: undefined, acceptInputCommand: undefined,
+      inputBox: { value: "", placeholder: "" },
+      groups: [] as ResourceGroup[],
+      createResourceGroup(gid: string, glabel: string) { const g = new ResourceGroup(gid, glabel); sc.groups.push(g); return g; },
+      disposed: false,
+      dispose() { sc.disposed = true; },
+    };
+    recorded.sourceControls.push(sc);
+    return sc;
+  },
+};
+
+export const commands = {
+  registerCommand(id: string, fn: (...args: any[]) => any) {
+    recorded.commands.set(id, fn);
+    return { dispose() { recorded.commands.delete(id); } };
+  },
+  async executeCommand(id: string, ...args: any[]) {
+    recorded.executed.push({ id, args });
+    const fn = recorded.commands.get(id);
+    return fn ? fn(...args) : undefined;
+  },
+};
+
+const msg = (level: string) => async (text: string, ...rest: any[]) => {
+  recorded.messages.push({ level, text });
+  if (level === "warning" && rest.length > 0) return recorded.warningAnswers.shift();
+  if (level === "error" && rest.length > 0) return recorded.errorAnswers.shift();
+  return undefined;
+};
+
+export const window = {
+  createOutputChannel(_name: string) {
+    const lines: string[] = [];
+    return { lines, appendLine: (l: string) => lines.push(l), show() {}, dispose() {} };
+  },
+  showInformationMessage: msg("info"),
+  showWarningMessage: msg("warning"),
+  showErrorMessage: msg("error"),
+  async showInputBox(_o: any) { return recorded.inputBoxAnswers.shift(); },
+  async showQuickPick(items: any[], _o: any) { const f = recorded.quickPickAnswers.shift(); return f ? f(items) : undefined; },
+  async withProgress(_o: any, task: () => Promise<any>) { return task(); },
+  registerFileDecorationProvider(p: any) { recorded.decorationProviders.push(p); return { dispose() {} }; },
+  onDidChangeWindowState(_l: any) { return { dispose() {} }; },
+  onDidChangeActiveTextEditor(l: any) { recorded.activeEditorListeners.push(l); return { dispose() {} }; },
+  createStatusBarItem(id: string) {
+    const item: any = { id, text: "", visible: false, show() { item.visible = true; }, hide() { item.visible = false; }, dispose() {} };
+    recorded.statusItems.push(item);
+    return item;
+  },
+  activeTextEditor: undefined as any,
+  tabGroups: { all: [] as any[] },
+  async showTextDocument() { return undefined; },
+};
+
+export const workspace = {
+  workspaceFolders: undefined as any,
+  textDocuments: [] as any[],
+  getConfiguration(section: string) {
+    return {
+      get<T>(key: string, def?: T): T {
+        const full = `${section}.${key}`;
+        return (full in recorded.config ? recorded.config[full] : def) as T;
+      },
+      async update(key: string, value: any) { recorded.config[`${section}.${key}`] = value; },
+    };
+  },
+  registerTextDocumentContentProvider(scheme: string, p: any) { recorded.contentProviders.set(scheme, p); return { dispose() {} }; },
+  onDidChangeConfiguration(_l: any) { return { dispose() {} }; },
+  onDidSaveTextDocument(_l: any) { return { dispose() {} }; },
+  onDidOpenTextDocument(_l: any) { return { dispose() {} }; },
+  updateWorkspaceFolders(..._a: any[]) { return true; },
+};
+
+// Fake Code for IBM i, installed by the test.
+export const fakeExtensions = new Map<string, any>();
+export const extensions = {
+  getExtension(id: string) { return fakeExtensions.get(id); },
+};
+
+export { posix };
