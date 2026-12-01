@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- When a repository cannot be opened, git's own error message is shown instead of a generic one
+  (for example "detected dubious ownership in repository", together with git's suggested fix)
+- When git is not found at `ifsGit.gitPath`, the message offers install instructions (`yum install git`)
+  and a shortcut to the setting; this is also reported when repositories are detected automatically
+
 ## 0.3.0
 
 First public release (preview).

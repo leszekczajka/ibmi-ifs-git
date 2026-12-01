@@ -129,10 +129,15 @@ export const workspace = {
     };
   },
   registerTextDocumentContentProvider(scheme: string, p: any) { recorded.contentProviders.set(scheme, p); return { dispose() {} }; },
-  onDidChangeConfiguration(_l: any) { return { dispose() {} }; },
+  __configListeners: [] as any[],
+  onDidChangeConfiguration(l: any) { (workspace as any).__configListeners.push(l); return { dispose() {} }; },
   onDidSaveTextDocument(_l: any) { return { dispose() {} }; },
   onDidOpenTextDocument(_l: any) { return { dispose() {} }; },
   updateWorkspaceFolders(..._a: any[]) { return true; },
+};
+
+export const env = {
+  async openExternal(uri: Uri) { recorded.executed.push({ id: "env.openExternal", args: [uri] }); return true; },
 };
 
 // Fake Code for IBM i, installed by the test.

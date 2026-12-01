@@ -57,6 +57,12 @@ export interface GitOptions {
   log?: (message: string) => void;
 }
 
+export type RootLookup =
+  | { kind: "repo"; root: string }
+  | { kind: "not-repo" }
+  | { kind: "git-not-found"; gitPath: string; message: string }
+  | { kind: "error"; message: string };
+
 export interface RefInfo {
   name: string;
   type: "local" | "remote" | "tag";
@@ -128,12 +134,28 @@ export class Git {
     return result;
   }
 
+  /**
+   * Find the repository containing a directory, telling apart "not a repository",
+   * "git is not installed at gitPath" and any other git error (with git's own message).
+   */
+  async locateRoot(directory: string): Promise<RootLookup> {
+    const result = await this.exec(directory, "rev-parse --show-toplevel", { allowFailure: true });
+    const root = result.stdout.trim();
+    if (result.code === 0 && root.length > 0) return { kind: "repo", root };
+    const stderr = result.stderr;
+    const gitPath = this.options.gitPath;
+    const mentionsGit = stderr.includes(gitPath) || result.code === 127;
+    if (mentionsGit && (result.code === 126 || result.code === 127 || /not found|No such file or directory|cannot execute|Permission denied/i.test(stderr))) {
+      return { kind: "git-not-found", gitPath, message: GitError.describe(result) };
+    }
+    if (/not a git repository/i.test(stderr)) return { kind: "not-repo" };
+    return { kind: "error", message: GitError.describe(result) };
+  }
+
   /** Returns the repository root for a directory, or undefined if it is not inside a work tree. */
   async findRoot(directory: string): Promise<string | undefined> {
-    const result = await this.exec(directory, "rev-parse --show-toplevel", { allowFailure: true });
-    if (result.code !== 0) return undefined;
-    const root = result.stdout.trim();
-    return root.length > 0 ? root : undefined;
+    const found = await this.locateRoot(directory);
+    return found.kind === "repo" ? found.root : undefined;
   }
 
   async version(cwd: string): Promise<string> {

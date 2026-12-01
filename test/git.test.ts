@@ -290,3 +290,20 @@ test("stale lock files are recognised and can be removed safely", async () => {
   await assert.rejects(git.removeLockFile(dir, join(dir, ".git", "..", "x.lock")), /Refusing/);
   assert.ok(existsSync(join(dir, "a.txt")));
 });
+
+test("locateRoot tells apart repo, not-a-repo, missing git and other git errors", async () => {
+  const { dir } = makeRepo();
+  assert.deepEqual(await git.locateRoot(dir), { kind: "repo", root: dir });
+  assert.deepEqual(await git.locateRoot(mkdtempSync(join(tmpdir(), "ifsgit-norepo-"))), { kind: "not-repo" });
+
+  const noGit = new Git(new LocalRunner(), { gitPath: "/QOpenSys/nowhere/git", extraPath: [] });
+  const missing = await noGit.locateRoot(dir);
+  assert.equal(missing.kind, "git-not-found");
+  assert.equal((missing as any).gitPath, "/QOpenSys/nowhere/git");
+
+  const broken = makeRepo().dir;
+  writeFileSync(join(broken, ".git", "config"), "[core\nthis is not valid\n");
+  const err = await git.locateRoot(broken);
+  assert.equal(err.kind, "error");
+  assert.match((err as any).message, /config/i);
+});

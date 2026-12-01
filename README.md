@@ -60,6 +60,14 @@ VS Code prompts for the username and password or personal access token and retri
   (setting `ifsGit.rememberCredentials`). **IFS Git: Forget Saved Credentials** removes them.
 - If a git credential helper or an SSH key is already configured in PASE, it is used as before.
 
+## Troubleshooting
+
+- **"git was not found on the IBM i"** – install git from IBM i Open Source (`yum install git`) or set
+  `ifsGit.gitPath` to the place where git is installed (`which git` in a PASE terminal shows it).
+- **"detected dubious ownership in repository"** – the repository folder belongs to another user profile.
+  Run the `git config --global --add safe.directory ...` command that git suggests in the message, in a PASE terminal.
+- **Repository not listed** – open **IFS Git: Show Git Output**: every command sent to the IBM i and its result is logged there.
+
 ## Known limitations
 
 - Changes made outside VS Code (e.g. `git pull` in a PASE terminal) appear after a refresh: the Refresh button,

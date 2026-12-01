@@ -291,3 +291,39 @@ test("status bar follows the repository of the active editor", async () => {
   await run("ifsGit.closeRepository", scA);
   assert.doesNotMatch(branchText(), /alpha/);
 });
+
+test("opening reports git's own message, a missing git and plain folders clearly", async () => {
+  // Plain folder
+  rec.messages.length = 0;
+  rec.inputBoxAnswers.push(mkdtempSync(join(tmpdir(), "ifsgit-plain-")));
+  await run("ifsGit.openRepository");
+  assert.ok(rec.messages.some((m: any) => m.level === "warning" && /is not inside a git repository\.$/.test(m.text)), JSON.stringify(rec.messages));
+
+  // Broken repository: git's message is shown
+  const broken = mkdtempSync(join(tmpdir(), "ifsgit-broken-"));
+  execSync("git init -q", { cwd: broken });
+  writeFileSync(join(broken, ".git", "config"), "[core\nnot valid\n");
+  rec.messages.length = 0;
+  rec.inputBoxAnswers.push(broken);
+  await run("ifsGit.openRepository");
+  assert.ok(rec.messages.some((m: any) => m.level === "error" && /git reported an error/.test(m.text) && /config/i.test(m.text)), JSON.stringify(rec.messages));
+
+  // git missing: install hint + settings
+  const previous = rec.config["ifsGit.gitPath"];
+  rec.config["ifsGit.gitPath"] = "/QOpenSys/nowhere/git";
+  // the extension re-creates Git only on a configuration event; open via a fresh activation is overkill,
+  // so emulate the event by calling the command after forcing a reload of settings
+  const configListeners = (vscode.workspace as any).__configListeners as any[] | undefined;
+  configListeners?.forEach(l => l({ affectsConfiguration: () => true }));
+  rec.messages.length = 0;
+  rec.executed.length = 0;
+  rec.errorAnswers.push("Set Path to git");
+  rec.inputBoxAnswers.push(broken);
+  await run("ifsGit.openRepository");
+  const msg = rec.messages.find((m: any) => m.level === "error");
+  assert.ok(msg && /git was not found on the IBM i at '\/QOpenSys\/nowhere\/git'/.test(msg.text) && /yum install git/.test(msg.text) && /ifsGit.gitPath/.test(msg.text), JSON.stringify(rec.messages));
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(rec.executed.some((e: any) => e.id === "workbench.action.openSettings" && e.args[0] === "ifsGit.gitPath"));
+  rec.config["ifsGit.gitPath"] = previous;
+  configListeners?.forEach(l => l({ affectsConfiguration: () => true }));
+});

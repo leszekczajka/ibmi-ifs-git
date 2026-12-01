@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import * as posix from "path/posix";
 import { CodeForIBMi } from "./c4i";
 import { GitContentProvider, toGitUri } from "./content";
-import { Git, GitError } from "./git";
+import { Git, GitError, RootLookup } from "./git";
 import { CredentialManager } from "./credentials";
 import { editorUriFor, errorText, letterDecoration, Repository, Resource, streamfileUri, streamfileUriVariants } from "./repository";
 import { GroupId } from "./status";
@@ -48,6 +48,8 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
   private git: Git;
   private readonly disposables: vscode.Disposable[] = [];
   private readonly checkedDirs = new Set<string>();
+  /** Problems already reported during this connection (automatic detection reports each once). */
+  private readonly reportedOnce = new Set<string>();
   /** lower-cased path -> decoration (IFS paths are case-insensitive) */
   private decorated = new Map<string, { path: string; decoration: vscode.FileDecoration }>();
   private readonly decorationEmitter = new vscode.EventEmitter<vscode.Uri[]>();
@@ -144,6 +146,7 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
 
   async onConnected() {
     this.checkedDirs.clear();
+    this.reportedOnce.clear();
     const roots = new Set<string>(this.persisted());
     for (const folder of vscode.workspace.workspaceFolders ?? []) {
       if (folder.uri.scheme === "streamfile") roots.add(folder.uri.path);
@@ -185,17 +188,37 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
     const existing = this.findByPath(path);
     if (existing) return existing;
 
-    let root: string | undefined;
+    let found: RootLookup;
     try {
-      root = await this.git.findRoot(path);
+      found = await this.git.locateRoot(path);
     } catch (e) {
       if (!opts.silent) vscode.window.showErrorMessage(`IFS Git: ${errorText(e)}`);
       return undefined;
     }
-    if (!root) {
-      if (!opts.silent) vscode.window.showWarningMessage(`'${path}' is not inside a git repository (or git was not found at '${this.config().get("gitPath")}').`);
+    if (found.kind === "not-repo") {
+      if (!opts.silent) vscode.window.showWarningMessage(`IFS Git: '${path}' is not inside a git repository.`);
       return undefined;
     }
+    if (found.kind === "git-not-found") {
+      // Shown even for automatic detection (once per connection): otherwise nothing would ever work, silently.
+      if (!opts.silent || !this.reportedOnce.has("git-not-found")) {
+        this.reportedOnce.add("git-not-found");
+        this.output.appendLine(`git not found at ${found.gitPath}: ${found.message}`);
+        showGitNotFound(found.gitPath);
+      }
+      return undefined;
+    }
+    if (found.kind === "error") {
+      // Git's own message, e.g. "detected dubious ownership in repository ..." with its suggested fix.
+      if (!opts.silent || !this.reportedOnce.has(found.message)) {
+        this.reportedOnce.add(found.message);
+        this.output.appendLine(`git error for ${path}: ${found.message}`);
+        vscode.window.showErrorMessage(`IFS Git: git reported an error for '${path}':\n${found.message}`, "Show Output")
+          .then(choice => { if (choice) this.output.show(); });
+      }
+      return undefined;
+    }
+    const root = found.root;
     const again = this.repositories.get(root);
     if (again) return again;
 
@@ -608,5 +631,20 @@ async function offerLockRemoval(mgr: RepositoryManager, root: string, lock: stri
     await mgr.findByPath(root)?.refresh();
   } catch (e) {
     vscode.window.showErrorMessage(`IFS Git: ${errorText(e)}`);
+  }
+}
+
+/** git is not installed where ifsGit.gitPath points: offer the two ways out. */
+async function showGitNotFound(gitPath: string) {
+  const install = "How to Install git";
+  const settings = "Set Path to git";
+  const choice = await vscode.window.showErrorMessage(
+    `IFS Git: git was not found on the IBM i at '${gitPath}'. ` +
+    "Install it from IBM i Open Source (yum install git), or set 'ifsGit.gitPath' to the place where git is installed.",
+    install, settings);
+  if (choice === install) {
+    vscode.env.openExternal(vscode.Uri.parse("https://ibmi-oss-docs.readthedocs.io/en/latest/yum/README.html"));
+  } else if (choice === settings) {
+    vscode.commands.executeCommand("workbench.action.openSettings", "ifsGit.gitPath");
   }
 }
