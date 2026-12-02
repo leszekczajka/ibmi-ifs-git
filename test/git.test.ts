@@ -31,6 +31,7 @@ class LocalRunner implements Runner {
         stderr: Buffer.concat(err).toString("utf8"),
         durationMs: Date.now() - start,
       }));
+      child.stdin.on("error", () => undefined); // child may exit before reading stdin (EPIPE)
       if (options.stdin !== undefined) child.stdin.end(options.stdin);
       else child.stdin.end();
     });

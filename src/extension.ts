@@ -85,6 +85,8 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
     ];
     this.statusItems[0].name = "IFS Git: Branch";
     this.statusItems[1].name = "IFS Git: Sync";
+    this.statusItems[0].command = "ifsGit.statusBar.checkout";
+    this.statusItems[1].command = "ifsGit.statusBar.sync";
     this.disposables.push(
       ...this.statusItems,
       vscode.window.onDidChangeActiveTextEditor(editor => {
@@ -96,6 +98,11 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
       }),
     );
     this.setupAutoRefresh();
+  }
+
+  /** Repository shown in the status bar. */
+  get currentRepository(): Repository | undefined {
+    return this.current;
   }
 
   /** Make `repo` the repository shown in the status bar. */
@@ -113,9 +120,11 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
         item.hide();
         return;
       }
-      item.text = cmd.title;
-      item.tooltip = cmd.tooltip;
-      item.command = cmd;
+      // The item's command is a fixed id set once (see constructor). Assigning a Command object
+      // with arguments on every update makes VS Code register a new internal command each time,
+      // and a click that races an update fails with "Actual command not found".
+      if (item.text !== cmd.title) item.text = cmd.title;
+      if (item.tooltip !== cmd.tooltip) item.tooltip = cmd.tooltip;
       item.show();
     });
   }
@@ -417,6 +426,17 @@ function registerCommands(context: vscode.ExtensionContext, mgr: RepositoryManag
   });
 
   reg("ifsGit.showOutput", () => output.show());
+
+  // Status bar items: act on the repository they show.
+  reg("ifsGit.statusBar.checkout", () => {
+    const repo = mgr.currentRepository;
+    return repo ? vscode.commands.executeCommand("ifsGit.checkout", repo) : undefined;
+  });
+  reg("ifsGit.statusBar.sync", () => {
+    const repo = mgr.currentRepository;
+    if (!repo) return;
+    return vscode.commands.executeCommand(repo.status?.branch.upstream ? "ifsGit.sync" : "ifsGit.publish", repo);
+  });
 
   reg("ifsGit.forgetCredentials", async () => {
     const count = await mgr.credentials.forgetAll();

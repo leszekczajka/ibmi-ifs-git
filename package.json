@@ -2,7 +2,7 @@
   "name": "ibmi-ifs-git",
   "displayName": "IFS Git for IBM i",
   "description": "Git Source Control for repositories cloned in the IFS on IBM i - runs git in PASE over the Code for IBM i SSH connection.",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "publisher": "leszekczajka",
   "author": {
     "name": "Leszek Czajka"
@@ -189,6 +189,16 @@
         "command": "ifsGit.forgetCredentials",
         "title": "Forget Saved Credentials",
         "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.statusBar.checkout",
+        "title": "Checkout to... (status bar)",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.statusBar.sync",
+        "title": "Sync (status bar)",
+        "category": "IFS Git"
       }
     ],
     "menus": {
@@ -219,6 +229,14 @@
         },
         {
           "command": "ifsGit.discardAll",
+          "when": "false"
+        },
+        {
+          "command": "ifsGit.statusBar.checkout",
+          "when": "false"
+        },
+        {
+          "command": "ifsGit.statusBar.sync",
           "when": "false"
         }
       ],

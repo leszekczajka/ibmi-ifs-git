@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- Fixed "Actual command not found, wanted to execute ifsGit.sync" when clicking the status bar while it was being updated
+
 ## 0.3.2
 
 - The sync item in the status bar spins while a git operation (sync, pull, push, fetch, ...) is running

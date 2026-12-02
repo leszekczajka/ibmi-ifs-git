@@ -21,6 +21,7 @@ function fakeSendCommand(opts: { command: string; directory?: string; stdin?: st
     child.stdout.on("data", d => { opts.onStdout?.(d); stdout += d; });
     child.stderr.on("data", d => { opts.onStderr?.(d); stderr += d; });
     child.on("close", code => resolve({ code, stdout: stdout.trim(), stderr: stderr.trim() }));
+    child.stdin.on("error", () => undefined); // child may exit before reading stdin (EPIPE)
     child.stdin.end(opts.stdin ?? "");
   });
 }
@@ -286,7 +287,12 @@ test("status bar follows the repository of the active editor", async () => {
   const scA = rec.sourceControls.find((s: any) => s.label.endsWith(a.split("/").pop()));
   await run("ifsGit.refresh", scA);
   assert.match(branchText(), /alpha/);
-  assert.equal(branchItem().command.arguments[0].root, a);
+  // Fixed command id (no per-update command objects); it acts on the repository shown
+  assert.equal(branchItem().command, "ifsGit.statusBar.checkout");
+  assert.equal(rec.statusItems.find((i: any) => i.id === "ifsGit.sync").command, "ifsGit.statusBar.sync");
+  rec.quickPickAnswers.push((items: any[]) => { assert.ok(items.some(i => i.ref?.name === "alpha")); return undefined; });
+  await run(branchItem().command);
+  assert.equal(rec.quickPickAnswers.length, 0);
   // Closing the shown repository switches to another one
   await run("ifsGit.closeRepository", scA);
   assert.doesNotMatch(branchText(), /alpha/);
