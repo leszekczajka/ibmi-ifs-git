@@ -103,7 +103,35 @@ export class Repository implements vscode.Disposable {
    * items (not SourceControl.statusBarCommands): VS Code selects the "active" repository from the
    * active editor only for file:// and vscode-remote:// files, never for IFS stream files.
    */
-  statusCommands: vscode.Command[] = [];
+  get statusCommands(): vscode.Command[] {
+    const status = this.status;
+    if (!status) return [];
+    const branch = status.branch;
+    const head = branch.head ?? (branch.oid ? branch.oid.substring(0, 8) : "(no commits)");
+    const name = posix.basename(this.root);
+    const busy = this.running > 0;
+    const counts = `${branch.behind}↓ ${branch.ahead}↑`;
+    const syncItem: vscode.Command = branch.upstream
+      ? {
+          title: `$(${busy ? "sync~spin" : "sync"}) ${counts}`,
+          command: "ifsGit.sync",
+          tooltip: busy ? `${name}: ${this.runningTitle}...` : `${name}: pull and push (${branch.upstream})`,
+          arguments: [this],
+        }
+      : {
+          title: busy ? `$(sync~spin) Publish` : `$(cloud-upload) Publish`,
+          command: "ifsGit.publish",
+          tooltip: busy ? `${name}: ${this.runningTitle}...` : `${name}: push '${head}' to the remote`,
+          arguments: [this],
+        };
+    return [
+      { title: `$(git-branch) ${head}`, command: "ifsGit.checkout", tooltip: `${name}: ${head} — checkout branch...\n${this.root}`, arguments: [this] },
+      syncItem,
+    ];
+  }
+  /** Number of git operations queued or running, and the title of the current one (spinning sync icon). */
+  private running = 0;
+  private runningTitle = "";
   private refreshing: Promise<void> | undefined;
   private refreshPending = false;
   private queue: Promise<unknown> = Promise.resolve();
@@ -206,19 +234,6 @@ export class Repository implements vscode.Disposable {
     const branch = status.branch;
     const head = branch.head ?? (branch.oid ? branch.oid.substring(0, 8) : "(no commits)");
     this.sourceControl.inputBox.placeholder = `Message (Ctrl+Enter to commit on '${head}')`;
-    const sync = branch.upstream
-      ? `${branch.behind}↓ ${branch.ahead}↑`
-      : "Publish";
-    const name = posix.basename(this.root);
-    this.statusCommands = [
-      { title: `$(git-branch) ${head}`, command: "ifsGit.checkout", tooltip: `${name}: ${head} — checkout branch...\n${this.root}`, arguments: [this] },
-      {
-        title: branch.upstream ? `$(sync) ${sync}` : `$(cloud-upload) Publish`,
-        command: branch.upstream ? "ifsGit.sync" : "ifsGit.publish",
-        tooltip: branch.upstream ? `${name}: pull and push (${branch.upstream})` : `${name}: push '${head}' to the remote`,
-        arguments: [this],
-      },
-    ];
     this.content.invalidate(this.root);
     this.statusEmitter.fire();
   }
@@ -242,13 +257,20 @@ export class Repository implements vscode.Disposable {
    * followed by a status refresh.
    */
   run<T>(title: string, op: () => Promise<T>, opts: { reloadEditors?: boolean } = {}): Promise<T> {
+    this.running++;
+    this.runningTitle = title;
+    this.statusEmitter.fire();
     const task = this.queue.then(() =>
       vscode.window.withProgress({ location: vscode.ProgressLocation.SourceControl, title }, async () => {
+        this.runningTitle = title;
+        this.statusEmitter.fire();
         try {
           return await op();
         } finally {
           await this.refresh().catch(() => undefined);
           if (opts.reloadEditors) await reloadOpenEditors(this.root);
+          this.running--;
+          this.statusEmitter.fire();
         }
       }),
     );

@@ -2,6 +2,8 @@
 
 Use VS Code's **Source Control** view with git repositories that live in the **IFS on IBM i**.
 
+It works with git repositories of stream files in the IFS, not with source members in libraries.
+
 VS Code's built-in Git (and Remote - SSH) cannot work with IBM i: the VS Code Server does not run in PASE,
 and files opened through Code for IBM i are not on a local disk. This extension fills the gap:
 it runs `git` **in PASE over the SSH connection of [Code for IBM i](https://marketplace.visualstudio.com/items?itemName=halcyontechltd.code-for-ibmi)**

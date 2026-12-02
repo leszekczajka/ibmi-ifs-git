@@ -327,3 +327,20 @@ test("opening reports git's own message, a missing git and plain folders clearly
   rec.config["ifsGit.gitPath"] = previous;
   configListeners?.forEach(l => l({ affectsConfiguration: () => true }));
 });
+
+test("the sync item spins while a git operation runs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ifsgit-spin-"));
+  const remote = mkdtempSync(join(tmpdir(), "ifsgit-spin-remote-"));
+  execSync("git init -q --bare -b main", { cwd: remote });
+  execSync(`git init -q -b main && git config user.email t@t && git config user.name T && echo a > a.txt && git add . && git commit -qm a && git remote add origin ${remote} && git push -q -u origin main`, { cwd: dir });
+  rec.inputBoxAnswers.push(dir);
+  await run("ifsGit.openRepository");
+  const syncItem = () => rec.statusItems.find((i: any) => i.id === "ifsGit.sync");
+  assert.match(syncItem().text, /^\$\(sync\) 0↓ 0↑$/);
+  const texts: string[] = [];
+  const timer = setInterval(() => texts.push(syncItem().text), 1);
+  await run("ifsGit.sync", rec.sourceControls[rec.sourceControls.length - 1]);
+  clearInterval(timer);
+  assert.ok(texts.some(t => t.startsWith("$(sync~spin)")), JSON.stringify(texts.slice(0, 5)));
+  assert.match(syncItem().text, /^\$\(sync\) 0↓ 0↑$/);
+});

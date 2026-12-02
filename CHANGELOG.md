@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- The sync item in the status bar spins while a git operation (sync, pull, push, fetch, ...) is running
+- README: clarify that the extension works with git repositories in the IFS, not with source members
+
 ## 0.3.1
 
 - When a repository cannot be opened, git's own error message is shown instead of a generic one
