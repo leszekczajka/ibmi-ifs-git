@@ -20,6 +20,7 @@ Typical use: a Node.js, Python or ILE project cloned with `git clone` in PASE, e
 - Commit (`Ctrl+Enter`), amend, optional "smart commit" when nothing is staged
 - Current branch in the status bar: checkout local/remote branches and tags, create branches
 - Fetch, pull, push, publish (push with upstream), sync (pull + push), stash / stash pop
+- **IFS Git: History** view: commits of the current branch (unpushed ones marked), the files each commit changed, and their diffs
 - Status letters (M, A, D, U, …) in the Explorer and on editor tabs
 - Open, unmodified editors are reloaded after checkout, pull, discard and stash
 - Repositories are remembered per system and user and reopened on the next connection
@@ -74,7 +75,7 @@ VS Code prompts for the username and password or personal access token and retri
 
 - Changes made outside VS Code (e.g. `git pull` in a PASE terminal) appear after a refresh: the Refresh button,
   saving a file, returning to the VS Code window, or `ifsGit.autoRefreshInterval`.
-- Not yet available: 3-way merge editor, history, blame, choosing a stash.
+- Not yet available: 3-way merge editor, blame, choosing a stash. VS Code's Graph view does not show IFS repositories (it needs a proposed VS Code API); use the IFS Git: History view instead.
 - Files must be UTF-8 encoded; diffs of EBCDIC stream files are not supported.
 - Every operation is an SSH command, so it is slower than git on a local disk.
 

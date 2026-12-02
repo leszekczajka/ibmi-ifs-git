@@ -378,3 +378,71 @@ test("after sync only editors of files that changed are reloaded", async () => {
   assert.equal(readFileSync(join(dir, "b.txt"), "utf8"), "changed\n");
   (vscode.window as any).tabGroups.all = [];
 });
+
+test("History view lists commits of the shown repository, their files and diffs", async () => {
+  const remote = mkdtempSync(join(tmpdir(), "ifsgit-hist-remote-"));
+  execSync("git init -q --bare -b main", { cwd: remote });
+  const dir = mkdtempSync(join(tmpdir(), "ifsgit-hist-"));
+  execSync(`git init -q -b main && git config user.email t@t && git config user.name Tester && echo v0 > f.txt && git add . && git commit -qm c0 && git remote add origin ${remote} && git push -q -u origin main`, { cwd: dir });
+  execSync(`for i in $(seq 1 54); do echo v$i > f.txt; git commit -qam c$i; done`, { cwd: dir, shell: "/bin/bash" });
+  rec.inputBoxAnswers.push(dir);
+  await run("ifsGit.openRepository");
+  const view = rec.treeViews.get("ifsGit.history");
+  const p = view.provider;
+  await p.reload(true);
+  let roots = await p.getChildren();
+  assert.equal(roots.length, 51); // 50 + "load more"
+  assert.equal(roots[0].commit.subject, "c54");
+  assert.equal(roots[0].outgoing, true);
+  assert.equal(roots.at(-1).kind, "more");
+  assert.match(view.description, /ifsgit-hist-.* · main/);
+  await run("ifsGit.history.loadMore");
+  roots = await p.getChildren();
+  assert.equal(roots.length, 55);
+  assert.equal(roots.at(-1).commit.subject, "c0");
+  assert.equal(roots.at(-1).outgoing, false);
+
+  // Commit item and its files
+  const item = p.getTreeItem(roots[0]);
+  assert.equal(item.label, "c54");
+  assert.match(item.description, /Tester, just now/);
+  assert.equal(item.iconPath.id, "arrow-up");
+  const files = await p.getChildren(roots[0]);
+  assert.equal(files.length, 1);
+  const fileItem = p.getTreeItem(files[0]);
+  assert.equal(fileItem.label, "f.txt");
+  assert.equal(fileItem.command.command, "vscode.diff");
+  const [left, right] = fileItem.command.arguments;
+  const content = rec.contentProviders.get("ifsgit");
+  assert.equal(await content.provideTextDocumentContent(left), "v53\n");
+  assert.equal(await content.provideTextDocumentContent(right), "v54\n");
+  const deco = p.provideFileDecoration(fileItem.resourceUri);
+  assert.equal(deco.badge, "M");
+
+  // Copy hash
+  await run("ifsGit.history.copyHash", roots[0]);
+  assert.equal(rec.clipboard, roots[0].commit.hash);
+
+  // A new commit made in VS Code shows up after the status refresh
+  const sc = rec.sourceControls[rec.sourceControls.length - 1];
+  writeFileSync(join(dir, "f.txt"), "v55\n");
+  await run("ifsGit.refresh", sc);
+  sc.inputBox.value = "c55";
+  rec.warningAnswers.push("Yes");
+  await run("ifsGit.commit", sc);
+  await new Promise(r => setTimeout(r, 50));
+  if (p.loading) await p.loading;
+  roots = await p.getChildren();
+  assert.equal(roots[0].commit.subject, "c55");
+});
+
+test("formatRefs collapses local/remote pairs and drops remote HEAD", async () => {
+  const { formatRefs } = await import("../src/history");
+  assert.equal(formatRefs("HEAD -> main, tag: v1.0.2, origin/main, origin/HEAD"), "main ☁, tag: v1.0.2");
+  assert.equal(formatRefs("origin/project/PK000496-zmiany_w_gui_ccp, project/PK000496-zmiany_w_gui_ccp"), "project/PK000496-zmiany_w_gui_ccp ☁");
+  assert.equal(formatRefs("tag: v1.0.1, origin/dr/test-ifs, dr/test-ifs"), "dr/test-ifs ☁, tag: v1.0.1");
+  assert.equal(formatRefs("origin/feature"), "origin/feature");
+  assert.equal(formatRefs("feature"), "feature");
+  assert.equal(formatRefs("HEAD, tag: v2"), "tag: v2");
+  assert.equal(formatRefs(""), "");
+});

@@ -4,6 +4,7 @@ import { CodeForIBMi } from "./c4i";
 import { GitContentProvider, toGitUri } from "./content";
 import { Git, GitError, RootLookup } from "./git";
 import { CredentialManager } from "./credentials";
+import { HistoryView } from "./history";
 import { editorUriFor, errorText, letterDecoration, Repository, Resource, streamfileUri, streamfileUriVariants } from "./repository";
 import { GroupId } from "./status";
 
@@ -23,7 +24,7 @@ export async function activate(context: vscode.ExtensionContext) {
   }
 
   manager = new RepositoryManager(context, c4i, output);
-  context.subscriptions.push(manager);
+  context.subscriptions.push(manager, new HistoryView(manager));
   registerCommands(context, manager, output);
 
   c4i.onEvent(context, "connected", "IFS Git: open repositories", () => {
@@ -108,8 +109,19 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
   /** Make `repo` the repository shown in the status bar. */
   select(repo: Repository | undefined) {
     if (repo && !this.repositories.has(repo.root)) return;
+    const changed = this.current !== repo;
     this.current = repo;
     this.updateStatusBar();
+    if (changed) this.currentEmitter.fire();
+  }
+
+  private readonly currentEmitter = new vscode.EventEmitter<void>();
+  /** Fires when the repository shown in the status bar changes. */
+  readonly onDidChangeCurrent = this.currentEmitter.event;
+
+  /** Keep the `ifsGit.hasRepositories` context key (used by the History view) in sync. */
+  private updateContext() {
+    vscode.commands.executeCommand("setContext", "ifsGit.hasRepositories", this.repositories.size > 0);
   }
 
   private updateStatusBar() {
@@ -169,6 +181,7 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
   onDisconnected() {
     for (const repo of this.repositories.values()) repo.dispose();
     this.repositories.clear();
+    this.updateContext();
     this.select(undefined);
     this.updateDecorations();
   }
@@ -237,7 +250,8 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
       this.updateDecorations();
       if (repo === this.current) this.updateStatusBar();
     });
-    if (!this.current) this.current = repo;
+    this.updateContext();
+    if (!this.current) this.select(repo);
     try {
       await repo.refresh();
     } catch (e) {
@@ -254,6 +268,7 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
   async close(repo: Repository) {
     repo.dispose();
     this.repositories.delete(repo.root);
+    this.updateContext();
     if (this.current === repo) this.select(this.repositories.values().next().value);
     await this.setPersisted(this.persisted().filter(r => r !== repo.root));
     this.updateDecorations();

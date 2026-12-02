@@ -281,6 +281,34 @@ export class Git {
     if (result.code !== 0) throw new GitError(`rm ${file}`, result, root);
   }
 
+  /** Commits reachable from HEAD, newest first. */
+  async log(root: string, skip: number, count: number): Promise<CommitInfo[]> {
+    const format = "%H%x1f%h%x1f%an%x1f%aI%x1f%D%x1f%s%x1f%P%x1e";
+    const result = await this.exec(root, `log --skip=${Math.max(0, skip | 0)} -n ${Math.max(1, count | 0)} --format=${shellQuote(format)} HEAD --`, { allowFailure: true });
+    if (result.code !== 0) return []; // e.g. no commits yet
+    return parseLog(result.stdout);
+  }
+
+  /** Ids of commits on HEAD that are not on its upstream (not pushed yet). */
+  async outgoing(root: string): Promise<Set<string>> {
+    const result = await this.exec(root, "rev-list @{upstream}..HEAD --", { allowFailure: true });
+    if (result.code !== 0) return new Set();
+    return new Set(result.stdout.split("\n").map(l => l.trim()).filter(Boolean));
+  }
+
+  /**
+   * Files changed by a commit, compared with its first parent (everything for a root commit).
+   * Merge commits included: `diff-tree` alone prints nothing for a merge, so the first parent
+   * is compared explicitly, like VS Code's Git and Azure DevOps do.
+   */
+  async commitFiles(root: string, hash: string, parents: string[] = []): Promise<CommitFile[]> {
+    const command = parents.length === 0
+      ? `diff-tree --no-commit-id --root -r -M --name-status -z ${shellQuote(hash)} --`
+      : `diff --name-status -z -M ${shellQuote(parents[0])} ${shellQuote(hash)} --`;
+    const result = await this.exec(root, command);
+    return parseNameStatus(result.stdout);
+  }
+
   /** Commit id of HEAD, or undefined in a repository without commits. */
   async head(root: string): Promise<string | undefined> {
     const result = await this.exec(root, "rev-parse --verify -q HEAD", { allowFailure: true });
@@ -313,6 +341,58 @@ export class Git {
   async stashPop(root: string): Promise<void> {
     await this.exec(root, "stash pop");
   }
+}
+
+export interface CommitInfo {
+  hash: string;
+  shortHash: string;
+  author: string;
+  /** ISO 8601 author date */
+  date: string;
+  /** Ref names pointing at the commit, as printed by %D ("HEAD -> main, origin/main") */
+  refs: string;
+  subject: string;
+  parents: string[];
+}
+
+export interface CommitFile {
+  /** A, M, D, R, C, T */
+  status: string;
+  path: string;
+  /** Previous path for renames and copies */
+  origPath?: string;
+}
+
+export function parseLog(raw: string): CommitInfo[] {
+  const commits: CommitInfo[] = [];
+  for (const record of raw.split("\x1e")) {
+    const text = record.replace(/^\n+/, "");
+    if (!text) continue;
+    const [hash, shortHash, author, date, refs, subject, parents] = text.split("\x1f");
+    if (!hash) continue;
+    commits.push({ hash, shortHash, author, date, refs: refs ?? "", subject: subject ?? "", parents: (parents ?? "").trim().split(" ").filter(Boolean) });
+  }
+  return commits;
+}
+
+/** Parse `git diff-tree --name-status -z` output. */
+export function parseNameStatus(raw: string): CommitFile[] {
+  const tokens = raw.split("\0");
+  const files: CommitFile[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const code = tokens[i];
+    if (!code) continue;
+    const status = code[0];
+    if (status === "R" || status === "C") {
+      const origPath = tokens[++i];
+      const path = tokens[++i];
+      if (path) files.push({ status, path, origPath });
+    } else {
+      const path = tokens[++i];
+      if (path) files.push({ status, path });
+    }
+  }
+  return files;
 }
 
 /** Recognise git's messages for missing or rejected HTTP credentials. */

@@ -33,6 +33,10 @@ export enum ProgressLocation { SourceControl = 1, Window = 10, Notification = 15
 export enum QuickPickItemKind { Separator = -1, Default = 0 }
 export enum ConfigurationTarget { Global = 1 }
 export enum StatusBarAlignment { Left = 1, Right = 2 }
+export enum TreeItemCollapsibleState { None = 0, Collapsed = 1, Expanded = 2 }
+export class ThemeIcon { static File = new ThemeIcon("file"); constructor(readonly id: string, readonly color?: ThemeColor) {} }
+export class TreeItem { [k: string]: any; constructor(readonly label: string, readonly collapsibleState?: TreeItemCollapsibleState) {} }
+export class MarkdownString { value = ""; constructor(v?: string, readonly supportThemeIcons?: boolean) { this.value = v ?? ""; } appendMarkdown(t: string) { this.value += t; return this; } }
 
 // ---- recorded state -----------------------------------------------------------
 export const recorded = {
@@ -48,6 +52,8 @@ export const recorded = {
   contentProviders: new Map<string, any>(),
   decorationProviders: [] as any[],
   statusItems: [] as any[],
+  treeViews: new Map<string, any>(),
+  clipboard: "",
   activeEditorListeners: [] as ((e: any) => void)[],
 };
 
@@ -106,6 +112,12 @@ export const window = {
   registerFileDecorationProvider(p: any) { recorded.decorationProviders.push(p); return { dispose() {} }; },
   onDidChangeWindowState(_l: any) { return { dispose() {} }; },
   onDidChangeActiveTextEditor(l: any) { recorded.activeEditorListeners.push(l); return { dispose() {} }; },
+  createTreeView(id: string, options: any) {
+    const view: any = { id, provider: options.treeDataProvider, visible: true, description: undefined, message: undefined,
+      onDidChangeVisibility: () => ({ dispose() {} }), dispose() {} };
+    recorded.treeViews.set(id, view);
+    return view;
+  },
   createStatusBarItem(id: string) {
     const item: any = { id, text: "", visible: false, show() { item.visible = true; }, hide() { item.visible = false; }, dispose() {} };
     recorded.statusItems.push(item);
@@ -137,6 +149,7 @@ export const workspace = {
 };
 
 export const env = {
+  clipboard: { async writeText(t: string) { recorded.clipboard = t; } },
   async openExternal(uri: Uri) { recorded.executed.push({ id: "env.openExternal", args: [uri] }); return true; },
 };
 

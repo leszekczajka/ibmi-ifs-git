@@ -2,7 +2,7 @@
   "name": "ibmi-ifs-git",
   "displayName": "IFS Git for IBM i",
   "description": "Git Source Control for repositories cloned in the IFS on IBM i - runs git in PASE over the Code for IBM i SSH connection.",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "publisher": "leszekczajka",
   "author": {
     "name": "Leszek Czajka"
@@ -199,6 +199,23 @@
         "command": "ifsGit.statusBar.sync",
         "title": "Sync (status bar)",
         "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.history.refresh",
+        "title": "Refresh History",
+        "category": "IFS Git",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "ifsGit.history.loadMore",
+        "title": "Load More Commits",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.history.copyHash",
+        "title": "Copy Commit Hash",
+        "category": "IFS Git",
+        "icon": "$(copy)"
       }
     ],
     "menus": {
@@ -237,6 +254,14 @@
         },
         {
           "command": "ifsGit.statusBar.sync",
+          "when": "false"
+        },
+        {
+          "command": "ifsGit.history.loadMore",
+          "when": "false"
+        },
+        {
+          "command": "ifsGit.history.copyHash",
           "when": "false"
         }
       ],
@@ -396,6 +421,23 @@
           "command": "ifsGit.openRepository",
           "group": "ifsgit@1",
           "when": "view == ifsBrowser && viewItem =~ /^(directory|shortcut)/"
+        },
+        {
+          "command": "ifsGit.history.copyHash",
+          "when": "view == ifsGit.history && viewItem =~ /^commit(-outgoing)?$/",
+          "group": "inline"
+        },
+        {
+          "command": "ifsGit.history.copyHash",
+          "when": "view == ifsGit.history && viewItem =~ /^commit(-outgoing)?$/",
+          "group": "1_copy"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "ifsGit.history.refresh",
+          "when": "view == ifsGit.history",
+          "group": "navigation"
         }
       ]
     },
@@ -444,6 +486,16 @@
           "description": "Remember the username and password/token entered for a git remote in VS Code's secret storage (OS credential manager). Credentials are never stored on the IBM i."
         }
       }
+    },
+    "views": {
+      "scm": [
+        {
+          "id": "ifsGit.history",
+          "name": "IFS Git: History",
+          "when": "ifsGit.hasRepositories",
+          "icon": "$(history)"
+        }
+      ]
     }
   },
   "scripts": {

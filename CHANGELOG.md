@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- New **IFS Git: History** view in the Source Control side bar: commits of the current repository (unpushed ones marked), the files each commit changed, and a diff on click; load more, copy commit hash. Branch names are shown compactly: a branch that matches its remote appears once with ☁, remote HEAD is left out. Merge commits (e.g. "Merged PR ...") list the files they changed compared with their first parent. (VS Code's Graph view needs a proposed API that Marketplace extensions cannot use.)
+
 ## 0.3.4
 
 - After sync, pull, checkout, discard and stash, only editors of files the operation actually changed are reloaded. A sync that brings nothing new no longer switches through all open tabs

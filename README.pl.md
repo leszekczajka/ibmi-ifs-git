@@ -33,6 +33,7 @@ Otwarte repozytoria są zapamiętywane per system i użytkownik i otwierane auto
 - commit (Ctrl+Enter), commit --amend, „smart commit” gdy nic nie jest staged
 - gałąź na pasku stanu: checkout (lokalne, zdalne, tagi), tworzenie gałęzi
 - fetch, pull, push, publish (push -u), sync (pull + push), stash / stash pop
+- widok **IFS Git: History**: commity bieżącej gałęzi (niewysłane oznaczone), pliki zmienione w każdym commicie i ich diffy
 - litery statusu (M, A, D, U…) w Explorerze i na zakładkach edytora
 - po checkout/pull/discard/stash otwarte, niezmodyfikowane edytory są przeładowywane
 - log komend: **IFS Git: Show Git Output**
@@ -72,6 +73,6 @@ VS Code pyta o użytkownika i hasło lub PAT, a potem ponawia operację.
 
 - zmiany zrobione poza VS Code (np. `git pull` w terminalu PASE) widać po odświeżeniu: przycisk Refresh,
   zapis pliku, powrót do okna VS Code albo `ifsGit.autoRefreshInterval`
-- brak: rozwiązywania konfliktów w edytorze 3-way, historii, blame, wyboru stasha
+- brak: rozwiązywania konfliktów w edytorze 3-way, blame, wyboru stasha; panel Graph VS Code nie pokazuje repozytoriów IFS (wymaga eksperymentalnego API), zamiast niego jest widok IFS Git: History
 - pliki muszą być w UTF-8 (typowe dla projektów Node.js); diff plików w EBCDIC nie jest obsługiwany
 - każde polecenie to komenda przez SSH, więc operacje są wolniejsze niż na lokalnym repozytorium

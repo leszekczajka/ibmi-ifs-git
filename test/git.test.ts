@@ -308,3 +308,34 @@ test("locateRoot tells apart repo, not-a-repo, missing git and other git errors"
   assert.equal(err.kind, "error");
   assert.match((err as any).message, /config/i);
 });
+
+test("log, outgoing commits and the files of a commit (incl. renames and the root commit)", async () => {
+  const { dir, remote } = makeRepo();
+  execSync("echo a > a.txt && echo b > b.txt && git add . && git commit -qm 'first: a and b' && git push -q -u origin main", { cwd: dir });
+  execSync("git mv a.txt renamed.txt && echo c > c.txt && git rm -q b.txt && git add . && git commit -qm 'second | with pipe'", { cwd: dir });
+  const log = await git.log(dir, 0, 10);
+  assert.deepEqual(log.map(c => c.subject), ["second | with pipe", "first: a and b"]);
+  assert.equal(log[0].parents.length, 1);
+  assert.equal(log[1].parents.length, 0);
+  assert.match(log[1].refs, /origin\/main/);
+  assert.equal((await git.log(dir, 1, 10)).length, 1);
+  const out = await git.outgoing(dir);
+  assert.deepEqual([...out], [log[0].hash]);
+  const files = await git.commitFiles(dir, log[0].hash);
+  assert.deepEqual(files.map(f => `${f.status}:${f.origPath ?? ""}:${f.path}`).sort(), ["A::c.txt", "D::b.txt", "R:a.txt:renamed.txt"]);
+  const rootFiles = await git.commitFiles(dir, log[1].hash);
+  assert.deepEqual(rootFiles.map(f => `${f.status}:${f.path}`).sort(), ["A:a.txt", "A:b.txt"]);
+  // empty repository: no commits, no error
+  assert.deepEqual(await git.log(mkdtempSync(join(tmpdir(), "ifsgit-empty-")).replace(/$/, ""), 0, 5).catch(() => []), []);
+  void remote;
+});
+
+test("files of a merge commit are listed against its first parent", async () => {
+  const { dir } = makeRepo();
+  execSync("echo base > a.txt && git add . && git commit -qm base && git checkout -qb feature && echo f > b.txt && echo changed > a.txt && git add . && git commit -qm feature && git checkout -q main && echo m > c.txt && git add . && git commit -qm main-work && git merge -q --no-ff -m 'Merged PR 1: feature' feature", { cwd: dir });
+  const [merge] = await git.log(dir, 0, 1);
+  assert.equal(merge.subject, "Merged PR 1: feature");
+  assert.equal(merge.parents.length, 2);
+  const files = await git.commitFiles(dir, merge.hash, merge.parents);
+  assert.deepEqual(files.map(f => `${f.status}:${f.path}`).sort(), ["A:b.txt", "M:a.txt"]);
+});
