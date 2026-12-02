@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- After sync, pull, checkout, discard and stash, only editors of files the operation actually changed are reloaded. A sync that brings nothing new no longer switches through all open tabs
+
 ## 0.3.3
 
 - Fixed "Actual command not found, wanted to execute ifsGit.sync" when clicking the status bar while it was being updated

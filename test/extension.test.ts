@@ -350,3 +350,31 @@ test("the sync item spins while a git operation runs", async () => {
   assert.ok(texts.some(t => t.startsWith("$(sync~spin)")), JSON.stringify(texts.slice(0, 5)));
   assert.match(syncItem().text, /^\$\(sync\) 0↓ 0↑$/);
 });
+
+test("after sync only editors of files that changed are reloaded", async () => {
+  const remote = mkdtempSync(join(tmpdir(), "ifsgit-rl-remote-"));
+  execSync("git init -q --bare -b main", { cwd: remote });
+  const dir = mkdtempSync(join(tmpdir(), "ifsgit-rl-"));
+  execSync(`git init -q -b main && git config user.email t@t && git config user.name T && echo a > a.txt && echo b > b.txt && git add . && git commit -qm init && git remote add origin ${remote} && git push -q -u origin main`, { cwd: dir });
+  rec.inputBoxAnswers.push(dir);
+  await run("ifsGit.openRepository");
+  const sc = rec.sourceControls[rec.sourceControls.length - 1];
+
+  const tab = (name: string) => ({ input: new (vscode as any).TabInputText(vscode.Uri.from({ scheme: "streamfile", path: join(dir, name), query: "readonly=false" })), isDirty: false });
+  (vscode.window as any).tabGroups.all = [{ viewColumn: 1, tabs: [tab("a.txt"), tab("b.txt")] }];
+  const reloaded = () => rec.executed.filter((e: any) => e.id === "window.showTextDocument").map((e: any) => String(e.args[0].path ?? e.args[0].uri?.path).split("/").pop());
+
+  // Nothing incoming: no tab is touched
+  rec.executed.length = 0;
+  await run("ifsGit.sync", sc);
+  assert.deepEqual(reloaded(), []);
+
+  // Someone else changes b.txt: only b.txt is reloaded
+  const other = mkdtempSync(join(tmpdir(), "ifsgit-rl-other-"));
+  execSync(`git clone -q ${remote} . && git config user.email o@o && git config user.name O && echo changed > b.txt && git commit -qam b && git push -q`, { cwd: other });
+  rec.executed.length = 0;
+  await run("ifsGit.sync", sc);
+  assert.deepEqual(reloaded(), ["b.txt"]);
+  assert.equal(readFileSync(join(dir, "b.txt"), "utf8"), "changed\n");
+  (vscode.window as any).tabGroups.all = [];
+});

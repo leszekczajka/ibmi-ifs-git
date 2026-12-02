@@ -113,7 +113,7 @@ export const window = {
   },
   activeTextEditor: undefined as any,
   tabGroups: { all: [] as any[] },
-  async showTextDocument() { return undefined; },
+  async showTextDocument(doc: any) { recorded.executed.push({ id: "window.showTextDocument", args: [doc] }); return undefined; },
 };
 
 export const workspace = {

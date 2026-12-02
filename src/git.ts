@@ -281,6 +281,20 @@ export class Git {
     if (result.code !== 0) throw new GitError(`rm ${file}`, result, root);
   }
 
+  /** Commit id of HEAD, or undefined in a repository without commits. */
+  async head(root: string): Promise<string | undefined> {
+    const result = await this.exec(root, "rev-parse --verify -q HEAD", { allowFailure: true });
+    return result.code === 0 ? result.stdout.trim() || undefined : undefined;
+  }
+
+  /** Paths (relative to root) that differ between two commits. */
+  async changedBetween(root: string, from: string, to: string): Promise<string[]> {
+    if (from === to) return [];
+    const result = await this.exec(root, `diff --name-only -z ${shellQuote(from)} ${shellQuote(to)} --`, { allowFailure: true });
+    if (result.code !== 0) return [];
+    return result.stdout.split("\0").filter(Boolean);
+  }
+
   /** URL of a remote, or undefined if it does not exist. */
   async remoteUrl(root: string, remote: string): Promise<string | undefined> {
     const result = await this.exec(root, `remote get-url ${shellQuote(remote)}`, { allowFailure: true });

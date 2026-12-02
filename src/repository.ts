@@ -7,6 +7,8 @@ import { FileStatus, GroupId, groupStatus, RepoStatus } from "./status";
 
 export const SCM_ID = "ifsgit";
 
+type ReloadSpec = "head" | "changes-before" | "changes-after" | string[];
+
 /**
  * Query Code for IBM i puts on URIs of writable stream files it opens (from the IFS Browser,
  * "Open file" etc.). VS Code treats URIs with different queries as different files, so we use
@@ -256,7 +258,32 @@ export class Repository implements vscode.Disposable {
    * Run a git operation: serialized per repository, with progress in the SCM view,
    * followed by a status refresh.
    */
-  run<T>(title: string, op: () => Promise<T>, opts: { reloadEditors?: boolean } = {}): Promise<T> {
+  /**
+   * Which open editors to reload after an operation, as paths relative to the root:
+   * "head" = files that differ between HEAD before and after (checkout, pull, sync);
+   * "changes-before" / "changes-after" = files with local changes before / after (stash, stash pop);
+   * an array = exactly those files (discard).
+   */
+  private async changedPaths(spec: ReloadSpec, before: { head?: string; changes: string[] }): Promise<string[]> {
+    if (Array.isArray(spec)) return spec;
+    if (spec === "changes-before") return before.changes;
+    if (spec === "changes-after") return this.localChangePaths();
+    const after = await this.git.head(this.root).catch(() => undefined);
+    if (!before.head || !after) return [];
+    return this.git.changedBetween(this.root, before.head, after);
+  }
+
+  private localChangePaths(): string[] {
+    const paths = new Set<string>();
+    for (const f of this.status?.files ?? []) {
+      if (f.kind === "ignored") continue;
+      paths.add(f.path);
+      if (f.origPath) paths.add(f.origPath);
+    }
+    return [...paths];
+  }
+
+  run<T>(title: string, op: () => Promise<T>, opts: { reloadEditors?: ReloadSpec } = {}): Promise<T> {
     this.running++;
     this.runningTitle = title;
     this.statusEmitter.fire();
@@ -264,11 +291,19 @@ export class Repository implements vscode.Disposable {
       vscode.window.withProgress({ location: vscode.ProgressLocation.SourceControl, title }, async () => {
         this.runningTitle = title;
         this.statusEmitter.fire();
+        const spec = opts.reloadEditors;
+        const before = {
+          head: spec === "head" ? await this.git.head(this.root).catch(() => undefined) : undefined,
+          changes: spec === "changes-before" ? this.localChangePaths() : [],
+        };
         try {
           return await op();
         } finally {
           await this.refresh().catch(() => undefined);
-          if (opts.reloadEditors) await reloadOpenEditors(this.root);
+          if (spec) {
+            const changed = await this.changedPaths(spec, before).catch(() => [] as string[]);
+            await reloadOpenEditors(this.root, changed);
+          }
           this.running--;
           this.statusEmitter.fire();
         }
@@ -294,7 +329,7 @@ export class Repository implements vscode.Disposable {
     return this.run("Discarding changes", async () => {
       await this.git.discardTracked(this.root, tracked);
       await this.git.cleanUntracked(this.root, untracked);
-    }, { reloadEditors: true });
+    }, { reloadEditors: tracked });
   }
 
   commit(message: string, opts: { amend?: boolean; all?: boolean }) {
@@ -310,11 +345,11 @@ export class Repository implements vscode.Disposable {
   }
 
   checkout(ref: string) {
-    return this.run(`Checking out ${ref}`, () => this.git.checkout(this.root, ref), { reloadEditors: true });
+    return this.run(`Checking out ${ref}`, () => this.git.checkout(this.root, ref), { reloadEditors: "head" });
   }
 
   checkoutTracking(remoteRef: string, localName: string) {
-    return this.run(`Checking out ${localName}`, () => this.git.checkoutTracking(this.root, remoteRef, localName), { reloadEditors: true });
+    return this.run(`Checking out ${localName}`, () => this.git.checkoutTracking(this.root, remoteRef, localName), { reloadEditors: "head" });
   }
 
   createBranch(name: string) {
@@ -330,7 +365,7 @@ export class Repository implements vscode.Disposable {
   }
 
   pull() {
-    return this.run("Pulling", () => this.remote(c => this.git.pull(this.root, c)), { reloadEditors: true });
+    return this.run("Pulling", () => this.remote(c => this.git.pull(this.root, c)), { reloadEditors: "head" });
   }
 
   push() {
@@ -355,15 +390,15 @@ export class Repository implements vscode.Disposable {
     return this.run("Synchronizing", async () => {
       await this.remote(c => this.git.pull(this.root, c));
       await this.remote(c => this.git.push(this.root, undefined, c));
-    }, { reloadEditors: true });
+    }, { reloadEditors: "head" });
   }
 
   stash(includeUntracked: boolean) {
-    return this.run("Stashing", () => this.git.stash(this.root, includeUntracked), { reloadEditors: true });
+    return this.run("Stashing", () => this.git.stash(this.root, includeUntracked), { reloadEditors: "changes-before" });
   }
 
   stashPop() {
-    return this.run("Applying stash", () => this.git.stashPop(this.root), { reloadEditors: true });
+    return this.run("Applying stash", () => this.git.stashPop(this.root), { reloadEditors: "changes-after" });
   }
 
   dispose() {
@@ -388,14 +423,17 @@ export function errorText(e: unknown): string {
  * Code for IBM i does not notify VS Code about files changed on the server, so after
  * operations that rewrite the work tree we reload open, unmodified editors of the repository.
  */
-async function reloadOpenEditors(root: string) {
+async function reloadOpenEditors(root: string, relPaths: string[]) {
+  if (relPaths.length === 0) return;
   if (!vscode.workspace.getConfiguration("ifsGit").get<boolean>("reloadOpenEditors", true)) return;
   const prefix = root.endsWith("/") ? root : root + "/";
+  // Only editors of files the operation actually changed: reloading means activating each tab.
+  const wanted = new Set(relPaths.map(p => (prefix + p).toLowerCase()));
   const tabs = vscode.window.tabGroups.all.flatMap(g => g.tabs.map(tab => ({ tab, group: g })));
   const targets = tabs.filter(({ tab }) =>
     tab.input instanceof vscode.TabInputText &&
     tab.input.uri.scheme === "streamfile" &&
-    tab.input.uri.path.startsWith(prefix) &&
+    wanted.has(tab.input.uri.path.toLowerCase()) &&
     !tab.isDirty);
   if (targets.length === 0) return;
 
