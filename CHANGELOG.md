@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+- Folders that contain changed files are marked too (colour and dot), in the IFS Browser and the Explorer, like VS Code's Git does
+- Repositories are listed in Source Control as "IFS: <name>" (was "IFS Git: <name>")
+- Status bar: the IFS repository is named ("IFS: <name>", click to choose another IFS repository), the branch shows * when there are uncommitted changes, and the IFS items stay together, before VS Code's own source control items
+
 ## 0.4.0
 
 - New **IFS Git: History** view in the Source Control side bar: commits of the current repository (unpushed ones marked), the files each commit changed, and a diff on click; load more, copy commit hash. Branch names are shown compactly: a branch that matches its remote appears once with ☁, remote HEAD is left out. Merge commits (e.g. "Merged PR ...") list the files they changed compared with their first parent. (VS Code's Graph view needs a proposed API that Marketplace extensions cannot use.)

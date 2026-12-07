@@ -81,13 +81,17 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
       }),
     );
     this.statusItems = [
-      vscode.window.createStatusBarItem("ifsGit.branch", vscode.StatusBarAlignment.Left, 10000),
-      vscode.window.createStatusBarItem("ifsGit.sync", vscode.StatusBarAlignment.Left, 9999),
+      // Kept together and in front of VS Code's own source control items (priority 10000).
+      vscode.window.createStatusBarItem("ifsGit.repository", vscode.StatusBarAlignment.Left, 10003),
+      vscode.window.createStatusBarItem("ifsGit.branch", vscode.StatusBarAlignment.Left, 10002),
+      vscode.window.createStatusBarItem("ifsGit.sync", vscode.StatusBarAlignment.Left, 10001),
     ];
-    this.statusItems[0].name = "IFS Git: Branch";
-    this.statusItems[1].name = "IFS Git: Sync";
-    this.statusItems[0].command = "ifsGit.statusBar.checkout";
-    this.statusItems[1].command = "ifsGit.statusBar.sync";
+    this.statusItems[0].name = "IFS Git: Repository";
+    this.statusItems[1].name = "IFS Git: Branch";
+    this.statusItems[2].name = "IFS Git: Sync";
+    this.statusItems[0].command = "ifsGit.statusBar.selectRepository";
+    this.statusItems[1].command = "ifsGit.statusBar.checkout";
+    this.statusItems[2].command = "ifsGit.statusBar.sync";
     this.disposables.push(
       ...this.statusItems,
       vscode.window.onDidChangeActiveTextEditor(editor => {
@@ -443,6 +447,14 @@ function registerCommands(context: vscode.ExtensionContext, mgr: RepositoryManag
   reg("ifsGit.showOutput", () => output.show());
 
   // Status bar items: act on the repository they show.
+  reg("ifsGit.statusBar.selectRepository", async () => {
+    const repos = [...mgr.repositories.values()];
+    if (repos.length === 0) return;
+    const picked = await vscode.window.showQuickPick(
+      repos.map(r => ({ label: `$(repo) ${posix.basename(r.root)}`, description: r.root, detail: r.branchName ? `$(git-branch) ${r.branchName}` : undefined, repo: r })),
+      { placeHolder: "IFS repository to show in the status bar" });
+    if (picked) mgr.select(picked.repo);
+  });
   reg("ifsGit.statusBar.checkout", () => {
     const repo = mgr.currentRepository;
     return repo ? vscode.commands.executeCommand("ifsGit.checkout", repo) : undefined;

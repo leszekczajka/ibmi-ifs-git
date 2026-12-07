@@ -45,7 +45,10 @@ const LETTER_TOOLTIP: Record<string, string> = {
 
 export function letterDecoration(letter: string): vscode.FileDecoration {
   const color = LETTER_COLOR[letter];
-  return new vscode.FileDecoration(letter, LETTER_TOOLTIP[letter] ?? letter, color ? new vscode.ThemeColor(color) : undefined);
+  const decoration = new vscode.FileDecoration(letter, LETTER_TOOLTIP[letter] ?? letter, color ? new vscode.ThemeColor(color) : undefined);
+  // Like VS Code's Git: folders containing changes get the colour (and a dot) too.
+  decoration.propagate = true;
+  return decoration;
 }
 
 const LETTER_COLOR: Record<string, string> = {
@@ -126,8 +129,10 @@ export class Repository implements vscode.Disposable {
           tooltip: busy ? `${name}: ${this.runningTitle}...` : `${name}: push '${head}' to the remote`,
           arguments: [this],
         };
+    const dirty = status.files.some(f => f.kind !== "ignored") ? "*" : "";
     return [
-      { title: `$(git-branch) ${head}`, command: "ifsGit.checkout", tooltip: `${name}: ${head} — checkout branch...\n${this.root}`, arguments: [this] },
+      { title: `$(repo) IFS: ${name}`, command: "ifsGit.statusBar.selectRepository", tooltip: `IFS repository shown in the status bar: ${this.root}\nClick to choose another one` },
+      { title: `$(git-branch) ${head}${dirty}`, command: "ifsGit.checkout", tooltip: `${name}: ${head}${dirty ? " (uncommitted changes)" : ""} — checkout branch...\n${this.root}`, arguments: [this] },
       syncItem,
     ];
   }
@@ -150,7 +155,7 @@ export class Repository implements vscode.Disposable {
     // No rootUri on purpose: VS Code matches quick diff (gutter) providers to editors by rootUri
     // including the URI query, and Code for IBM i opens files with varying queries
     // (e.g. "?readonly=false"). provideOriginalResource filters by path itself.
-    this.sourceControl = vscode.scm.createSourceControl(SCM_ID, `IFS Git: ${name}`);
+    this.sourceControl = vscode.scm.createSourceControl(SCM_ID, `IFS: ${name}`);
     this.sourceControl.inputBox.placeholder = "Message (Ctrl+Enter to commit)";
     this.sourceControl.acceptInputCommand = { title: "Commit", command: "ifsGit.commit", arguments: [this] };
     this.sourceControl.quickDiffProvider = {

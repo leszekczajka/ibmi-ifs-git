@@ -65,6 +65,7 @@ const context: any = {
 
 const run = (id: string, ...args: any[]) => vscode.commands.executeCommand(id, ...args);
 const branchItem = () => rec.statusItems.find((i: any) => i.id === "ifsGit.branch");
+const repoItem = () => rec.statusItems.find((i: any) => i.id === "ifsGit.repository");
 const branchText = () => (branchItem()?.visible ? branchItem().text : "");
 const tick = () => new Promise(r => setTimeout(r, 50));
 
@@ -82,7 +83,7 @@ test("extension end-to-end with fake Code for IBM i", async () => {
   assert.equal(rec.sourceControls.length, 1, JSON.stringify(rec.messages));
   const sc = rec.sourceControls[0];
   assert.equal(sc.rootUri, undefined);
-  assert.match(sc.label, /IFS Git: ifsgit-ext-/);
+  assert.match(sc.label, /^IFS: ifsgit-ext-/);
   assert.deepEqual(globalStateData["ifsGit.repositories"], { "devlab|PG_LESZEK": [dir] });
   const group = (id: string) => sc.groups.find((g: any) => g.id === id);
   assert.equal(sc.count, 0);
@@ -102,6 +103,7 @@ test("extension end-to-end with fake Code for IBM i", async () => {
   // Decorations
   const deco = rec.decorationProviders[0].provideFileDecoration(aRes.resourceUri);
   assert.equal(deco.badge, "M");
+  assert.equal(deco.propagate, true); // parent folders show that they contain changes
 
   // Quick diff original + content provider (index content)
   const original = sc.quickDiffProvider.provideOriginalResource(aRes.resourceUri);
@@ -287,6 +289,14 @@ test("status bar follows the repository of the active editor", async () => {
   const scA = rec.sourceControls.find((s: any) => s.label.endsWith(a.split("/").pop()));
   await run("ifsGit.refresh", scA);
   assert.match(branchText(), /alpha/);
+  // Repository name item and selecting another repository from it
+  assert.match(repoItem().text, /^\$\(repo\) IFS: ifsgit-sba-/);
+  const scB = rec.sourceControls.find((s: any) => s.label.endsWith(b.split("/").pop()));
+  rec.quickPickAnswers.push((items: any[]) => items.find(i => i.description === b));
+  await run(repoItem().command);
+  assert.match(branchText(), /beta/);
+  await run("ifsGit.refresh", scA);
+  void scB;
   // Fixed command id (no per-update command objects); it acts on the repository shown
   assert.equal(branchItem().command, "ifsGit.statusBar.checkout");
   assert.equal(rec.statusItems.find((i: any) => i.id === "ifsGit.sync").command, "ifsGit.statusBar.sync");
