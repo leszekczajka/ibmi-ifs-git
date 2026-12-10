@@ -1,0 +1,68 @@
+# Builds, tests and publishes the extension.
+#
+#  - Push a tag "vX.Y.Z" (matching "version" in package.json): publish to Open VSX
+#    and create a GitHub release with the .vsix attached.
+#  - "Run workflow" on the Actions tab: publish the current branch to Open VSX
+#    (used for versions released before this workflow existed).
+#
+# Needs the repository secret OVSX_PAT (Open VSX access token).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+
+      - name: Type check and test
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.com"
+          git config --global init.defaultBranch main
+          npm run typecheck
+          npm test
+
+      - name: Package
+        run: |
+          npm run build
+          npx vsce package --no-dependencies -o ibmi-ifs-git.vsix
+
+      - name: Publish to Open VSX
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: npx --yes ovsx publish ibmi-ifs-git.vsix
+
+      - name: GitHub release with the .vsix
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cp ibmi-ifs-git.vsix "ibmi-ifs-git-$version.vsix"
+          notes="$(awk -v v="## $version" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md)"
+          gh release create "$GITHUB_REF_NAME" "ibmi-ifs-git-$version.vsix" --title "$GITHUB_REF_NAME" --notes "${notes:-Release $GITHUB_REF_NAME}"

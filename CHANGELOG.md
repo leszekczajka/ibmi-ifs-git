@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Correction to 0.4.1: folders are marked only where VS Code knows their address, e.g. in the Explorer. In the Code for IBM i IFS Browser, folder items have no address yet, so they cannot be decorated; requested in [codefori/vscode-ibmi#3581](https://github.com/codefori/vscode-ibmi/issues/3581)
+
 ## 0.4.1
 
 - Folders that contain changed files are marked too (colour and dot), in the IFS Browser and the Explorer, like VS Code's Git does

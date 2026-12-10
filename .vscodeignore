@@ -7,3 +7,4 @@ README.pl.md
 **/*.map
 *.vsix
 .gitignore
+.github/**
