@@ -5,6 +5,7 @@ import { GitContentProvider, toGitUri } from "./content";
 import { Git, GitError, RootLookup } from "./git";
 import { CredentialManager } from "./credentials";
 import { HistoryView } from "./history";
+import { BlameController } from "./blame";
 import { editorUriFor, errorText, letterDecoration, Repository, Resource, streamfileUri, streamfileUriVariants } from "./repository";
 import { GroupId } from "./status";
 
@@ -24,7 +25,7 @@ export async function activate(context: vscode.ExtensionContext) {
   }
 
   manager = new RepositoryManager(context, c4i, output);
-  context.subscriptions.push(manager, new HistoryView(manager));
+  context.subscriptions.push(manager, new HistoryView(manager), new BlameController(manager));
   registerCommands(context, manager, output);
 
   c4i.onEvent(context, "connected", "IFS Git: open repositories", () => {
@@ -118,6 +119,10 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
     this.updateStatusBar();
     if (changed) this.currentEmitter.fire();
   }
+
+  private readonly repoStatusEmitter = new vscode.EventEmitter<Repository>();
+  /** Fires after a status refresh of any open repository. */
+  readonly onDidChangeRepositoryStatus = this.repoStatusEmitter.event;
 
   private readonly currentEmitter = new vscode.EventEmitter<void>();
   /** Fires when the repository shown in the status bar changes. */
@@ -253,6 +258,7 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
     repo.onDidChangeStatus(() => {
       this.updateDecorations();
       if (repo === this.current) this.updateStatusBar();
+      this.repoStatusEmitter.fire(repo);
     });
     this.updateContext();
     if (!this.current) this.select(repo);

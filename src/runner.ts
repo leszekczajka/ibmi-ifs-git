@@ -12,6 +12,12 @@ export interface RunOptions {
    * written to any log; runners that cannot guarantee that must refuse to run them.
    */
   sensitive?: boolean;
+  /**
+   * Do not write the command and its stdin to Code for IBM i's output channel when possible
+   * (large stdin such as an editor's unsaved text would flood it). Unlike `sensitive`, runners
+   * may still fall back to a logging path.
+   */
+  quiet?: boolean;
 }
 
 export interface RunResult {

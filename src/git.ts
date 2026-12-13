@@ -117,7 +117,7 @@ export class Git {
   }
 
   /** Run a git sub-command. `args` are already shell-quoted where needed. */
-  async exec(cwd: string, args: string, opts: { stdin?: string; allowFailure?: boolean; credentials?: Credentials } = {}): Promise<RunResult> {
+  async exec(cwd: string, args: string, opts: { stdin?: string; allowFailure?: boolean; credentials?: Credentials; quiet?: boolean } = {}): Promise<RunResult> {
     let command = `${this.prefix()} ${args}`;
     let stdin = opts.stdin;
     if (opts.credentials) {
@@ -125,7 +125,7 @@ export class Git {
       command = this.askpassPrefix() + command;
       stdin = `${opts.credentials.username}\n${opts.credentials.password}\n`;
     }
-    const result = await this.runner.run({ command, cwd, stdin, sensitive: !!opts.credentials });
+    const result = await this.runner.run({ command, cwd, stdin, sensitive: !!opts.credentials, quiet: opts.quiet });
     this.options.log?.(`[${cwd}] git ${args}${opts.credentials ? ` (as ${opts.credentials.username})` : ""}  → exit ${result.code} (${result.durationMs} ms)` +
       (result.code !== 0 && result.stderr ? `\n${result.stderr.trim()}` : ""));
     if (result.code !== 0 && !opts.allowFailure) {
@@ -334,6 +334,19 @@ export class Git {
     return result.stdout.split("\n").map(s => s.trim()).filter(Boolean);
   }
 
+  /**
+   * Line-by-line authorship of a file (`git blame --porcelain`). With `contents`, blames that text
+   * (the editor's unsaved buffer) instead of the file on disk, so line numbers match the editor;
+   * its changed lines come back as uncommitted. Undefined when git cannot blame the file
+   * (untracked, no commits yet, ...).
+   */
+  async blame(root: string, path: string, contents?: string): Promise<BlameInfo | undefined> {
+    const args = `blame --porcelain${contents !== undefined ? " --contents -" : ""} -- ${shellQuote(path)}`;
+    const result = await this.exec(root, args, { stdin: contents, allowFailure: true, quiet: contents !== undefined });
+    if (result.code !== 0) return undefined;
+    return parseBlame(result.stdout);
+  }
+
   async stash(root: string, includeUntracked: boolean): Promise<void> {
     await this.exec(root, `stash push ${includeUntracked ? "-u" : ""}`);
   }
@@ -396,6 +409,71 @@ export function parseNameStatus(raw: string): CommitFile[] {
 }
 
 /** Recognise git's messages for missing or rejected HTTP credentials. */
+export interface BlameCommit {
+  hash: string;
+  author: string;
+  authorMail: string;
+  /** Seconds since the epoch. */
+  authorTime: number;
+  summary: string;
+  /** Path of the file in this commit. */
+  path: string;
+  /** Commit and path the lines came from, for "changes in this commit" (absent for the first version). */
+  previous?: { hash: string; path: string };
+  /** Lines not committed yet (changes in the working tree or the editor). */
+  uncommitted: boolean;
+}
+
+export interface BlameInfo {
+  /** Commit hash per line, index 0 = line 1. */
+  lines: string[];
+  commits: Map<string, BlameCommit>;
+}
+
+const ZERO_HASH = /^0+$/;
+
+/** Parse `git blame --porcelain` output. */
+export function parseBlame(raw: string): BlameInfo {
+  const commits = new Map<string, BlameCommit>();
+  const lines: string[] = [];
+  const rows = raw.split("\n");
+  let i = 0;
+  while (i < rows.length) {
+    const header = /^([0-9a-f]{40}|[0-9a-f]{64}) \d+ (\d+)(?: \d+)?$/.exec(rows[i]);
+    if (!header) { i++; continue; }
+    const hash = header[1];
+    const finalLine = parseInt(header[2], 10);
+    let commit = commits.get(hash);
+    if (!commit) {
+      commit = { hash, author: "", authorMail: "", authorTime: 0, summary: "", path: "", uncommitted: ZERO_HASH.test(hash) };
+      commits.set(hash, commit);
+    }
+    i++;
+    // Key/value lines follow until the line content, which starts with a tab.
+    for (; i < rows.length && !rows[i].startsWith("\t"); i++) {
+      const row = rows[i];
+      const space = row.indexOf(" ");
+      const key = space < 0 ? row : row.substring(0, space);
+      const value = space < 0 ? "" : row.substring(space + 1);
+      switch (key) {
+        case "author": commit.author = value; break;
+        case "author-mail": commit.authorMail = value.replace(/^<|>$/g, ""); break;
+        case "author-time": commit.authorTime = parseInt(value, 10) || 0; break;
+        case "summary": commit.summary = value; break;
+        case "filename": commit.path = value; break;
+        case "previous": {
+          const sp = value.indexOf(" ");
+          if (sp > 0) commit.previous = { hash: value.substring(0, sp), path: value.substring(sp + 1) };
+          break;
+        }
+      }
+    }
+    i++; // the content line
+    lines[finalLine - 1] = hash;
+  }
+  return { lines, commits };
+}
+
 export function isAuthFailure(stderr: string): boolean {
   return /could not read (Username|Password)|terminal prompts disabled|Authentication failed|HTTP Basic: Access denied|The requested URL returned error: 401|invalid username or password/i.test(stderr);
 }

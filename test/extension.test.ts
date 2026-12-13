@@ -277,13 +277,13 @@ test("status bar follows the repository of the active editor", async () => {
   await run("ifsGit.openRepository");
   assert.match(branchText(), /beta/);
 
-  const editorFor = (path: string) => ({ document: { uri: vscode.Uri.from({ scheme: "streamfile", path, query: "readonly=false" }) } });
+  const editorFor = (path: string) => ({ document: { uri: vscode.Uri.from({ scheme: "streamfile", path, query: "readonly=false" }) }, setDecorations() {} });
   rec.activeEditorListeners.forEach((l: any) => l(editorFor(join(a, "a.txt"))));
   assert.match(branchText(), /alpha/);
   rec.activeEditorListeners.forEach((l: any) => l(editorFor(join(b, "b.txt"))));
   assert.match(branchText(), /beta/);
   // Non-IFS editor: keep the last one
-  rec.activeEditorListeners.forEach((l: any) => l({ document: { uri: vscode.Uri.file("/tmp/x.txt") } }));
+  rec.activeEditorListeners.forEach((l: any) => l({ document: { uri: vscode.Uri.file("/tmp/x.txt") }, setDecorations() {} }));
   assert.match(branchText(), /beta/);
   // Command on a repository's title bar selects it
   const scA = rec.sourceControls.find((s: any) => s.label.endsWith(a.split("/").pop()));
@@ -455,4 +455,146 @@ test("formatRefs collapses local/remote pairs and drops remote HEAD", async () =
   assert.equal(formatRefs("feature"), "feature");
   assert.equal(formatRefs("HEAD, tag: v2"), "tag: v2");
   assert.equal(formatRefs(""), "");
+});
+
+test("blame shows the author of the cursor line and, on demand, of every line", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ifsgit-blame-"));
+  execSync("git init -q -b main && git config user.email t@t && git config user.name T && printf 'one\\ntwo\\nthree\\n' > f.js && git -c user.name=Anna add . && git -c user.name=Anna -c user.email=anna@x commit -qm 'add f'", { cwd: dir });
+  execSync("printf 'one\\nTWO\\nthree\\n' > f.js && git -c user.name=Bob -c user.email=bob@x commit -qam 'upper two'", { cwd: dir });
+  rec.inputBoxAnswers.push(dir);
+  await run("ifsGit.openRepository");
+
+  const lines = ["one", "TWO", "three"];
+  const decorations = new Map<any, any[]>();
+  const doc: any = {
+    uri: vscode.Uri.from({ scheme: "streamfile", path: join(dir, "f.js"), query: "readonly=false" }),
+    version: 1, isDirty: false, lineCount: 3,
+    getText: () => lines.join("\n") + "\n",
+    lineAt: (n: number) => ({ range: new mock.Range(n, 0, n, lines[n].length) }),
+  };
+  const editor: any = {
+    document: doc,
+    selections: [{}],
+    selection: { active: new mock.Position(1, 0) },
+    setDecorations: (type: any, options: any[]) => decorations.set(type, options),
+  };
+  mock.window.activeTextEditor = editor;
+  const sentBefore = sentThroughC4i.length;
+  rec.activeEditorListeners.forEach((l: any) => l(editor));
+  await new Promise(r => setTimeout(r, 400));
+
+  const all = () => [...decorations.values()].flat();
+  const after = () => all().find((o: any) => o.renderOptions?.after);
+  assert.match(after()!.renderOptions.after.contentText, /^upper two, Bob \(just now\)$/);
+  assert.equal(after()!.range.start.line, 1);
+  assert.equal(after()!.range.start.character, 3); // end of the line
+  assert.match(after()!.hoverMessage.value, /Open Changes/);
+  assert.match(after()!.hoverMessage.value, /\$\(account\) \*\*Bob\*\*, \$\(history\) just now/);
+  assert.doesNotMatch(after()!.hoverMessage.value, /bob@x/);
+  const copyLink = /\(command:ifsGit\.blame\.copyHash\?([^ )]+)/.exec(after()!.hoverMessage.value)!;
+  await run("ifsGit.blame.copyHash", ...JSON.parse(decodeURIComponent(copyLink[1])));
+  assert.match(rec.clipboard, /^[0-9a-f]{40}$/);
+
+  // Cursor moves use the cached result: no new git command
+  const blames = () => sentThroughC4i.filter(c => c.includes("blame --porcelain")).length;
+  const before = blames();
+  editor.selection = { active: new mock.Position(0, 0) };
+  rec.selectionListeners.forEach((l: any) => l({ textEditor: editor }));
+  assert.match(after()!.renderOptions.after.contentText, /^add f, Anna \(just now\)$/);
+  assert.equal(blames(), before);
+  assert.ok(sentThroughC4i.length > sentBefore);
+
+  // "Open Changes" link: diff of the file against the commit's parent
+  editor.selection = { active: new mock.Position(1, 0) };
+  rec.selectionListeners.forEach((l: any) => l({ textEditor: editor }));
+  const bobLink = /\(command:ifsGit\.blame\.openCommit\?([^ )]+)/.exec(after()!.hoverMessage.value)!;
+  const [args] = JSON.parse(decodeURIComponent(bobLink[1]));
+  await run("ifsGit.blame.openCommit", args);
+  const diff = rec.executed.filter((e: any) => e.id === "vscode.diff").at(-1)!;
+  const content = rec.contentProviders.get("ifsgit");
+  assert.equal(await content.provideTextDocumentContent(diff.args[0]), "one\ntwo\nthree\n");
+  assert.equal(await content.provideTextDocumentContent(diff.args[1]), "one\nTWO\nthree\n");
+
+  // File blame: a label on the first line of each block
+  await run("ifsGit.blame.toggleFile");
+  const before2 = all().filter((o: any) => o.renderOptions?.before).map((o: any) => o.renderOptions.before.contentText);
+  assert.equal(before2.length, 3);
+  assert.match(before2[0], /Anna/);
+  assert.match(before2[1], /Bob/);
+  assert.match(before2[2], /Anna/);
+  // Column as wide as the longest label; separator lines above blocks 2 and 3
+  const widths = all().filter((o: any) => o.renderOptions?.before).map((o: any) => o.renderOptions.before.width);
+  assert.deepEqual([...new Set(widths)], [`${Math.max(...before2.map((l: string) => l.length))}ch`]);
+  const separators = all().filter((o: any) => o instanceof mock.Range).map((r: any) => r.start.line);
+  assert.deepEqual(separators, [1, 2]);
+  await run("ifsGit.blame.toggleFile");
+  assert.equal(all().filter((o: any) => o.renderOptions?.before).length, 0);
+  assert.equal(all().filter((o: any) => o instanceof mock.Range).length, 0);
+
+  // Switching away and back draws the cached blame immediately (no flicker), without git
+  await run("ifsGit.blame.toggleFile");
+  const blamesBeforeSwitch = blames();
+  decorations.clear();
+  rec.activeEditorListeners.forEach((l: any) => l(editor));
+  assert.equal(all().filter((o: any) => o.renderOptions?.before).length, 3);
+  assert.equal(blames(), blamesBeforeSwitch);
+  await run("ifsGit.blame.toggleFile");
+
+  // Unsaved edit: the blame moves with the text at once (no disappearing column), the new line is
+  // uncommitted; git then blames the new text quietly (not via sendCommand)
+  await run("ifsGit.blame.toggleFile");
+  lines.splice(0, 0, "zero");
+  doc.version = 2; doc.lineCount = 4;
+  const quietBefore = sentThroughC4i.length;
+  editor.selection = { active: new mock.Position(0, 0) };
+  // VS Code reports the first edit while the document is not dirty yet, then a second event for the dirty flag
+  rec.documentChangeListeners.forEach((l: any) => l({ document: doc, contentChanges: [{ range: new mock.Range(0, 0, 0, 0), text: "zero\n" }] }));
+  doc.isDirty = true;
+  rec.documentChangeListeners.forEach((l: any) => l({ document: doc, contentChanges: [] }));
+  rec.selectionListeners.forEach((l: any) => l({ textEditor: editor }));
+  const labelsNow = () => all().filter((o: any) => o.renderOptions?.before).map((o: any) => [o.range.start.line, o.renderOptions.before.contentText]);
+  assert.deepEqual(labelsNow().map(([l, t]: any) => [l, /Uncommitted/.test(t) ? "U" : /Anna/.test(t) ? "A" : /Bob/.test(t) ? "B" : t]),
+    [[0, "U"], [1, "A"], [2, "B"], [3, "A"]]);
+  assert.equal(after()!.renderOptions.after.contentText, "Uncommitted changes");
+  await new Promise(r => setTimeout(r, 1700));
+  assert.equal(after()!.renderOptions.after.contentText, "Uncommitted changes");
+  assert.equal(labelsNow().length, 4);
+  assert.ok(!sentThroughC4i.slice(quietBefore).some(c => c.includes("blame")));
+  await run("ifsGit.blame.toggleFile");
+
+  // Setting off: no cursor-line blame
+  rec.config["ifsGit.blame.currentLine"] = false;
+  (vscode.workspace as any).__configListeners.forEach((l: any) => l({ affectsConfiguration: (s: string) => s.startsWith("ifsGit") }));
+  await new Promise(r => setTimeout(r, 100));
+  assert.equal(all().length, 0);
+  delete rec.config["ifsGit.blame.currentLine"];
+  mock.window.activeTextEditor = undefined;
+});
+
+test("blame labels", async () => {
+  const { currentLineText, fileBlameLabels } = await import("../src/blame");
+  const now = Date.parse("2026-12-13T12:00:00Z");
+  const c = (hash: string, author: string, iso: string, summary = "s", uncommitted = false) =>
+    ({ hash, author, authorMail: "", authorTime: Date.parse(iso) / 1000, summary, path: "f", uncommitted });
+  const old = c("a".repeat(40), "Anna", "2025-01-02T10:00:00Z");
+  const recent = c("b".repeat(40), "Bob", "2026-12-10T12:00:00Z", "x".repeat(80));
+  const mine = c("0".repeat(40), "Not Committed Yet", "2026-12-13T12:00:00Z", "", true);
+  assert.equal(currentLineText(recent, now), `${"x".repeat(59)}…, Bob (3 days ago)`);
+  assert.equal(currentLineText(mine, now), "Uncommitted changes");
+  const commits = new Map([old, recent, mine].map(x => [x.hash, x]));
+  assert.deepEqual(fileBlameLabels({ lines: [old.hash, old.hash, recent.hash, mine.hash, old.hash], commits }, now),
+    ["2025-01-02  Anna", "", "3 days ago  Bob", "Uncommitted changes", "2025-01-02  Anna"]);
+
+  // Edits shift the cached blame: replaced/inserted lines become uncommitted
+  const { shiftBlame } = await import("../src/blame");
+  const A = old.hash, B = recent.hash, U = "0".repeat(40);
+  const base = { lines: [A, A, B, A], commits };
+  const r = (sl: number, el: number, sc = 1, ec = 1) => ({ start: { line: sl, character: sc }, end: { line: el, character: ec } });
+  assert.deepEqual(shiftBlame(base, [{ range: r(1, 1), text: "x" }]).lines, [A, U, B, A]);          // typing in line 2
+  assert.deepEqual(shiftBlame(base, [{ range: r(1, 1), text: "x\ny" }]).lines, [A, U, U, B, A]);   // Enter in line 2
+  assert.deepEqual(shiftBlame(base, [{ range: r(1, 2), text: "" }]).lines, [A, U, A]);              // joining lines 2-3
+  assert.deepEqual(shiftBlame(base, [{ range: r(3, 3), text: "" }, { range: r(0, 0), text: "a\n" }]).lines, [U, U, A, B, U]);
+  assert.deepEqual(shiftBlame(base, [{ range: r(2, 2, 0, 0), text: "new\n" }]).lines, [A, A, U, B, A]);  // line pasted above line 3
+  assert.deepEqual(shiftBlame(base, [{ range: r(1, 3, 0, 0), text: "" }]).lines, [A, A]);               // lines 2-3 deleted
+  assert.equal(shiftBlame(base, []).commits.get(U)?.uncommitted, true);
 });

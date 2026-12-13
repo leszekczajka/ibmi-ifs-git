@@ -35,6 +35,15 @@ export enum ConfigurationTarget { Global = 1 }
 export enum StatusBarAlignment { Left = 1, Right = 2 }
 export enum TreeItemCollapsibleState { None = 0, Collapsed = 1, Expanded = 2 }
 export class ThemeIcon { static File = new ThemeIcon("file"); constructor(readonly id: string, readonly color?: ThemeColor) {} }
+export class Position { constructor(readonly line: number, readonly character: number) {} }
+export class Range {
+  readonly start: Position; readonly end: Position;
+  constructor(a: Position | number, b: Position | number, c?: number, d?: number) {
+    if (typeof a === "number") { this.start = new Position(a, b as number); this.end = new Position(c!, d!); }
+    else { this.start = a; this.end = b as Position; }
+  }
+}
+export enum DecorationRangeBehavior { OpenOpen = 0, ClosedClosed = 1 }
 export class TreeItem { [k: string]: any; constructor(readonly label: string, readonly collapsibleState?: TreeItemCollapsibleState) {} }
 export class MarkdownString { value = ""; constructor(v?: string, readonly supportThemeIcons?: boolean) { this.value = v ?? ""; } appendMarkdown(t: string) { this.value += t; return this; } }
 
@@ -55,6 +64,8 @@ export const recorded = {
   treeViews: new Map<string, any>(),
   clipboard: "",
   activeEditorListeners: [] as ((e: any) => void)[],
+  selectionListeners: [] as ((e: any) => void)[],
+  documentChangeListeners: [] as ((e: any) => void)[],
 };
 
 class ResourceGroup {
@@ -118,6 +129,8 @@ export const window = {
     recorded.treeViews.set(id, view);
     return view;
   },
+  createTextEditorDecorationType(options: any) { return { options, dispose() {} }; },
+  onDidChangeTextEditorSelection(l: any) { recorded.selectionListeners.push(l); return { dispose() {} }; },
   createStatusBarItem(id: string) {
     const item: any = { id, text: "", visible: false, show() { item.visible = true; }, hide() { item.visible = false; }, dispose() {} };
     recorded.statusItems.push(item);
@@ -145,6 +158,8 @@ export const workspace = {
   onDidChangeConfiguration(l: any) { (workspace as any).__configListeners.push(l); return { dispose() {} }; },
   onDidSaveTextDocument(_l: any) { return { dispose() {} }; },
   onDidOpenTextDocument(_l: any) { return { dispose() {} }; },
+  onDidChangeTextDocument(l: any) { recorded.documentChangeListeners.push(l); return { dispose() {} }; },
+  onDidCloseTextDocument(_l: any) { return { dispose() {} }; },
   updateWorkspaceFolders(..._a: any[]) { return true; },
 };
 

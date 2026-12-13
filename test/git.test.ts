@@ -14,8 +14,10 @@ import { groupStatus, parseStatusV2 } from "../src/status";
 
 class LocalRunner implements Runner {
   commands: string[] = [];
+  quiet: boolean[] = [];
   run(options: RunOptions): Promise<RunResult> {
     this.commands.push(options.command);
+    this.quiet.push(!!options.quiet);
     return new Promise((resolve, reject) => {
       const start = Date.now();
       // Run with /bin/sh to make sure the command prefix is not bash-specific.
@@ -338,4 +340,46 @@ test("files of a merge commit are listed against its first parent", async () => 
   assert.equal(merge.parents.length, 2);
   const files = await git.commitFiles(dir, merge.hash, merge.parents);
   assert.deepEqual(files.map(f => `${f.status}:${f.path}`).sort(), ["A:b.txt", "M:a.txt"]);
+});
+
+test("blame: authors per line, unsaved contents, previous commit, untracked file", async () => {
+  const { dir } = makeRepo();
+  writeFileSync(join(dir, "app.js"), "a\nb\nc\n");
+  execSync("git add . && git -c user.name=Anna -c user.email=anna@x commit -qm 'first: add app'", { cwd: dir });
+  writeFileSync(join(dir, "app.js"), "a\nB changed\nc\n");
+  execSync("git -c user.name=Bob -c user.email=bob@x commit -qam 'second change'", { cwd: dir });
+
+  const info = await git.blame(dir, "app.js");
+  assert.ok(info);
+  assert.equal(info.lines.length, 3);
+  const at = (n: number) => info.commits.get(info.lines[n])!;
+  assert.equal(at(0).author, "Anna");
+  assert.equal(at(0).authorMail, "anna@x");
+  assert.equal(at(0).summary, "first: add app");
+  assert.equal(at(0).previous, undefined);
+  assert.equal(at(1).author, "Bob");
+  assert.equal(at(1).summary, "second change");
+  assert.equal(at(1).previous?.hash, info.lines[0]);
+  assert.equal(at(1).previous?.path, "app.js");
+  assert.equal(at(2).hash, at(0).hash);
+  assert.ok(at(0).authorTime > 1_600_000_000);
+
+  // Unsaved editor text: a line inserted at the top shifts the others
+  const dirty = await git.blame(dir, "app.js", "new top\na\nB changed\nc\n");
+  assert.ok(dirty);
+  assert.equal(dirty.lines.length, 4);
+  assert.equal(dirty.commits.get(dirty.lines[0])!.uncommitted, true);
+  assert.equal(dirty.commits.get(dirty.lines[1])!.author, "Anna");
+  assert.equal(dirty.commits.get(dirty.lines[2])!.author, "Bob");
+  // ...and is not written to the Code for IBM i log
+  assert.ok(runner.quiet.at(-1));
+
+  // Uncommitted change on disk
+  writeFileSync(join(dir, "app.js"), "a\nb\nc\nd\n");
+  const disk = await git.blame(dir, "app.js");
+  assert.equal(disk!.commits.get(disk!.lines[3])!.uncommitted, true);
+  assert.equal(disk!.commits.get(disk!.lines[1])!.uncommitted, true);
+
+  writeFileSync(join(dir, "new.js"), "x\n");
+  assert.equal(await git.blame(dir, "new.js"), undefined);
 });

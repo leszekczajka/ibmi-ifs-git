@@ -12,7 +12,9 @@ a pliki otwierane są przez system plików Code for IBM i (`streamfile:`).
 
 ## Instalacja
 
-Extensions → menu `…` → **Install from VSIX…** → wybierz plik `ibmi-ifs-git-x.y.z.vsix`.
+- **VS Code:** z [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=leszekczajka.ibmi-ifs-git) (w widoku Extensions wyszukaj „IFS Git for IBM i”).
+- **VSCodium i inne edytory zgodne z VS Code:** z [Open VSX](https://open-vsx.org/extension/leszekczajka/ibmi-ifs-git).
+- **Bez dostępu do sklepu:** pobierz plik `.vsix` z [GitHub Releases](https://github.com/leszekczajka/ibmi-ifs-git/releases), potem Extensions → menu `…` → **Install from VSIX…**
 
 ## Użycie
 
@@ -34,6 +36,7 @@ Otwarte repozytoria są zapamiętywane per system i użytkownik i otwierane auto
 - gałąź na pasku stanu: checkout (lokalne, zdalne, tagi), tworzenie gałęzi
 - fetch, pull, push, publish (push -u), sync (pull + push), stash / stash pop
 - widok **IFS Git: History**: commity bieżącej gałęzi (niewysłane oznaczone), pliki zmienione w każdym commicie i ich diffy
+- **blame**: kto ostatnio zmienił linię z kursorem, na końcu tej linii (po najechaniu szczegóły i zmiany pliku w tym commicie); **IFS Git: Toggle File Blame** (paleta poleceń albo menu kontekstowe edytora) pokazuje autora każdej linii
 - litery statusu (M, A, D, U…) w Explorerze i na zakładkach edytora
 - po checkout/pull/discard/stash otwarte, niezmodyfikowane edytory są przeładowywane
 - log komend: **IFS Git: Show Git Output**
@@ -49,6 +52,7 @@ Otwarte repozytoria są zapamiętywane per system i użytkownik i otwierane auto
 | `ifsGit.enableSmartCommit` | `false` | commit wszystkich zmian bez pytania, gdy nic nie jest staged |
 | `ifsGit.reloadOpenEditors` | `true` | przeładowanie otwartych edytorów po operacjach zmieniających pliki |
 | `ifsGit.rememberCredentials` | `true` | zapamiętywanie danych logowania w magazynie haseł VS Code |
+| `ifsGit.blame.currentLine` | `true` | autor, data i opis commita linii z kursorem, na jej końcu |
 
 ## Uwierzytelnianie do zdalnego repozytorium
 
@@ -73,6 +77,7 @@ VS Code pyta o użytkownika i hasło lub PAT, a potem ponawia operację.
 
 - zmiany zrobione poza VS Code (np. `git pull` w terminalu PASE) widać po odświeżeniu: przycisk Refresh,
   zapis pliku, powrót do okna VS Code albo `ifsGit.autoRefreshInterval`
-- brak: rozwiązywania konfliktów w edytorze 3-way, blame, wyboru stasha; panel Graph VS Code nie pokazuje repozytoriów IFS (wymaga eksperymentalnego API), zamiast niego jest widok IFS Git: History
+- brak: rozwiązywania konfliktów w edytorze 3-way, wyboru stasha
+- panel Graph VS Code nie pokazuje repozytoriów IFS (wymaga eksperymentalnego API), zamiast niego jest widok IFS Git: History
 - pliki muszą być w UTF-8 (typowe dla projektów Node.js); diff plików w EBCDIC nie jest obsługiwany
 - każde polecenie to komenda przez SSH, więc operacje są wolniejsze niż na lokalnym repozytorium

@@ -2,7 +2,7 @@
   "name": "ibmi-ifs-git",
   "displayName": "IFS Git for IBM i",
   "description": "Git Source Control for repositories cloned in the IFS on IBM i - runs git in PASE over the Code for IBM i SSH connection.",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "publisher": "leszekczajka",
   "author": {
     "name": "Leszek Czajka"
@@ -216,6 +216,17 @@
         "title": "Copy Commit Hash",
         "category": "IFS Git",
         "icon": "$(copy)"
+      },
+      {
+        "command": "ifsGit.blame.toggleFile",
+        "title": "Toggle File Blame",
+        "category": "IFS Git",
+        "icon": "$(account)"
+      },
+      {
+        "command": "ifsGit.blame.openCommit",
+        "title": "Open Changes in Commit",
+        "category": "IFS Git"
       }
     ],
     "menus": {
@@ -263,6 +274,14 @@
         {
           "command": "ifsGit.history.copyHash",
           "when": "false"
+        },
+        {
+          "command": "ifsGit.blame.openCommit",
+          "when": "false"
+        },
+        {
+          "command": "ifsGit.blame.toggleFile",
+          "when": "resourceScheme == streamfile && ifsGit.hasRepositories"
         }
       ],
       "scm/title": [
@@ -439,6 +458,13 @@
           "when": "view == ifsGit.history",
           "group": "navigation"
         }
+      ],
+      "editor/context": [
+        {
+          "command": "ifsGit.blame.toggleFile",
+          "when": "resourceScheme == streamfile && ifsGit.hasRepositories",
+          "group": "ifsGit@1"
+        }
       ]
     },
     "configuration": {
@@ -484,6 +510,11 @@
           "type": "boolean",
           "default": true,
           "description": "Remember the username and password/token entered for a git remote in VS Code's secret storage (OS credential manager). Credentials are never stored on the IBM i."
+        },
+        "ifsGit.blame.currentLine": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show who last changed the line with the cursor (author, date and commit message) at the end of that line in files from IFS repositories. Hover over it for details and a link to the commit's changes."
         }
       }
     },

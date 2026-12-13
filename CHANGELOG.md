@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
+- Blame: the line with the cursor shows who last changed it, when and why in the same format as VS Code's own Git blame ("commit message, Author (3 days ago)"); the hover shows the commit with buttons to copy its hash, open its changes to the file and open the blame settings. **IFS Git: Toggle File Blame** shows the author of every line. One git command per file version; while you type, the blame moves with the text (changed lines show as uncommitted) and unsaved changes are blamed too, so line numbers match the editor. Setting `ifsGit.blame.currentLine` turns the cursor-line text off
+- Also available on [Open VSX](https://open-vsx.org/extension/leszekczajka/ibmi-ifs-git) for VSCodium and other VS Code-compatible editors; README has a new Installation section
 - Correction to 0.4.1: folders are marked only where VS Code knows their address, e.g. in the Explorer. In the Code for IBM i IFS Browser, folder items have no address yet, so they cannot be decorated; requested in [codefori/vscode-ibmi#3581](https://github.com/codefori/vscode-ibmi/issues/3581)
 
 ## 0.4.1

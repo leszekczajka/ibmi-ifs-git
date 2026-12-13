@@ -116,15 +116,17 @@ class C4iRunner implements Runner {
     const err: Buffer[] = [];
     const start = Date.now();
 
-    if (options.sensitive) {
+    const client = connection.client;
+    const canBypassLog = !!client && typeof client.execCommand === "function";
+    if (options.sensitive && !canBypassLog) {
+      throw new Error("This version of Code for IBM i does not allow sending credentials safely. " +
+        "Configure a git credential helper on the IBM i instead (git config --global credential.helper store).");
+    }
+    if (options.sensitive || (options.quiet && canBypassLog)) {
       // Code for IBM i's sendCommand writes the command and its stdin to the "Code for IBM i"
-      // output channel, which would expose credentials. Use the SSH client directly instead.
-      const client = connection.client;
-      if (!client || typeof client.execCommand !== "function") {
-        throw new Error("This version of Code for IBM i does not allow sending credentials safely. " +
-          "Configure a git credential helper on the IBM i instead (git config --global credential.helper store).");
-      }
-      const result = await client.execCommand(options.command, {
+      // output channel, which would expose credentials (or flood it with file contents).
+      // Use the SSH client directly instead.
+      const result = await client!.execCommand(options.command, {
         cwd: options.cwd,
         stdin: options.stdin,
         noTrim: true,
