@@ -47,6 +47,8 @@ Typical use: a Node.js, Python or ILE project cloned with `git clone` in PASE, e
    - just open a file from the repository – the repository is detected automatically (`ifsGit.autoDetect`)
 
    To start a new repository in an IFS directory, right-click it → **Initialize Git Repository...** (or use the button in the "not inside a git repository" message).
+
+   To clone a repository into the IFS, right-click the target folder → **Clone Git Repository...** (or run **IFS Git: Clone Git Repository...** from the Command Palette) and paste the repository URL. Buttons like Azure DevOps' "Clone in VS Code" always clone to the local disk, so copy the HTTPS URL from the Clone dialog instead.
 3. Work in the Source Control view as usual.
 
 ## Settings

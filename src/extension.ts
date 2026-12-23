@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import * as posix from "path/posix";
 import { CodeForIBMi } from "./c4i";
 import { GitContentProvider, toGitUri } from "./content";
-import { Git, GitError, RootLookup } from "./git";
+import { Git, GitError, RootLookup, repositoryNameOf } from "./git";
 import { CredentialManager } from "./credentials";
 import { HistoryView } from "./history";
 import { BlameController } from "./blame";
@@ -476,6 +476,58 @@ function registerCommands(context: vscode.ExtensionContext, mgr: RepositoryManag
         : vscode.commands.executeCommand("code-for-ibmi.refreshIFSBrowser")).catch(() => undefined);
     }
     const repo = await mgr.open(path, { persist: true, silent: false });
+    if (repo) {
+      mgr.select(repo);
+      vscode.commands.executeCommand("workbench.view.scm");
+    }
+  });
+
+  reg("ifsGit.cloneRepository", async (arg?: any) => {
+    if (!mgr.c4i.isConnected) {
+      vscode.window.showErrorMessage("Connect to IBM i with Code for IBM i first.");
+      return;
+    }
+    const clip = (await Promise.resolve(vscode.env.clipboard.readText()).catch(() => "")).trim();
+    const url = (await vscode.window.showInputBox({
+      title: "IFS Git: Clone Repository",
+      prompt: "URL of the git repository to clone into the IFS (e.g. the HTTPS address from Azure DevOps' Clone dialog)",
+      value: /^(https?:\/\/|ssh:\/\/|git@)\S+$/.test(clip) ? clip : "",
+      ignoreFocusOut: true,
+    }))?.trim();
+    if (!url) return;
+    const name = repositoryNameOf(url);
+    if (!name) {
+      vscode.window.showErrorMessage(`IFS Git: cannot tell the repository name from '${url}'.`);
+      return;
+    }
+    let parent = directoryArg(arg);
+    if (!parent) {
+      parent = await pickDirectory({
+        title: `IFS Git: Clone '${name}' into`,
+        acceptLabel: "Clone into",
+        initial: withSlash(mgr.c4i.homeDirectory ?? "/home"),
+        list: dir => mgr.gitClient.listDirectories(dir),
+        repositoriesAccept: false,
+      });
+    }
+    parent = parent?.trim().replace(/(.)\/+$/, "$1");
+    if (!parent) return;
+    const target = posix.join(parent, name);
+
+    mgr.credentials.setOrigin(target, url);
+    try {
+      await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: `IFS Git: cloning ${name} into ${parent}...` },
+        () => mgr.credentials.withCredentials(target, creds => mgr.gitClient.clone(parent!, url, name, creds)));
+    } catch (e) {
+      vscode.window.showErrorMessage(`IFS Git: clone failed. ${errorText(e)}`);
+      return;
+    }
+    const fromBrowser = arg && typeof arg === "object" && !(arg instanceof vscode.Uri) && typeof arg.path === "string";
+    Promise.resolve(fromBrowser
+      ? vscode.commands.executeCommand("code-for-ibmi.refreshIFSBrowserItem", arg)
+      : vscode.commands.executeCommand("code-for-ibmi.refreshIFSBrowser")).catch(() => undefined);
+    const repo = await mgr.open(target, { persist: true, silent: false });
     if (repo) {
       mgr.select(repo);
       vscode.commands.executeCommand("workbench.view.scm");

@@ -185,7 +185,7 @@ export const workspace = {
 };
 
 export const env = {
-  clipboard: { async writeText(t: string) { recorded.clipboard = t; } },
+  clipboard: { async writeText(t: string) { recorded.clipboard = t; }, async readText() { return recorded.clipboard; } },
   async openExternal(uri: Uri) { recorded.executed.push({ id: "env.openExternal", args: [uri] }); return true; },
 };
 

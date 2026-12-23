@@ -418,3 +418,13 @@ test("listDirectories lists subdirectories and marks git repositories", async ()
   assert.deepEqual(await git.listDirectories(join(base, "missing")), []);
   assert.deepEqual(await git.listDirectories(join(base, "plain")), []);
 });
+
+test("repositoryNameOf takes the folder name git would use", () => {
+  const { repositoryNameOf } = require("../src/git");
+  assert.equal(repositoryNameOf("https://dev.example.com/Coll/Proj/_git/global-policies"), "global-policies");
+  assert.equal(repositoryNameOf("https://github.com/leszekczajka/ibmi-ifs-git.git"), "ibmi-ifs-git");
+  assert.equal(repositoryNameOf("git@github.com:team/app.git"), "app");
+  assert.equal(repositoryNameOf("https://host/a/My%20Repo/"), "My Repo");
+  assert.equal(repositoryNameOf("https://host/"), "host");
+  assert.equal(repositoryNameOf(""), undefined);
+});

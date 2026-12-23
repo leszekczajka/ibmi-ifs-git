@@ -640,7 +640,7 @@ test("Source Control welcome offers IFS repositories when connected and none is 
   const welcome = pkg.contributes.viewsWelcome.find((v: any) => v.view === "scm");
   assert.equal(welcome.when, "code-for-ibmi:connected && !ifsGit.hasRepositories");
   const linked = [...welcome.contents.matchAll(/\(command:([\w.]+)\)/g)].map((m: any) => m[1]);
-  assert.deepEqual(linked, ["ifsGit.openRepository", "ifsGit.initRepository"]);
+  assert.deepEqual(linked, ["ifsGit.openRepository", "ifsGit.cloneRepository", "ifsGit.initRepository"]);
   for (const id of linked) assert.ok(rec.commands.has(id), id);
 });
 
@@ -697,4 +697,46 @@ test("directory box suggests subfolders, enters folders and opens repositories",
   await settle();
   box.hide();
   assert.equal(await cancelled, undefined);
+});
+
+test("Clone Git Repository: asks for credentials, clones into the IFS folder and opens it", async () => {
+  const { startGitHttpServer } = await import("./http-git-server");
+  const base = mkdtempSync(join(tmpdir(), "ifsgit-clonesrv-"));
+  execSync("git init -q -b main src && cd src && git config user.email t@t && git config user.name T && echo hi > a.txt && git add . && git commit -qm first && cd .. && git clone -q --bare src my-repo.git", { cwd: base, shell: "/bin/sh" });
+  const server = await startGitHttpServer(base, "anna", "pat-123");
+  try {
+    const parent = mkdtempSync(join(tmpdir(), "ifsgit-cloneinto-"));
+    const before = rec.sourceControls.length;
+    const url = `${server.url}/my-repo.git`;
+
+    // From the IFS Browser folder menu: URL prefilled from the clipboard, then credentials
+    rec.clipboard = url;
+    rec.messages.length = 0;
+    rec.inputBoxAnswers.push(url, "anna", "pat-123");
+    const node = { path: parent };
+    await run("ifsGit.cloneRepository", node);
+    assert.deepEqual(rec.messages.filter((m: any) => m.level === "error"), []);
+    assert.equal(rec.inputBoxAnswers.length, 0);
+    assert.equal(readFileSync(join(parent, "my-repo", "a.txt"), "utf8"), "hi\n");
+    assert.equal(rec.sourceControls.length, before + 1);
+    assert.ok(rec.executed.some((e: any) => e.id === "code-for-ibmi.refreshIFSBrowserItem" && e.args[0] === node));
+    assert.equal(JSON.parse(secrets.get(`ifsGit.credentials:${server.url}`)!).username, "anna");
+    // The token is not left in the clone's remote URL
+    assert.equal(execSync("git remote get-url origin", { cwd: join(parent, "my-repo") }).toString().trim(), url);
+
+    // Second clone (Command Palette, folder chosen in the box): saved credentials, no questions
+    const parent2 = mkdtempSync(join(tmpdir(), "ifsgit-cloneinto2-"));
+    rec.inputBoxAnswers.push(url, parent2 + "/");
+    await run("ifsGit.cloneRepository");
+    assert.equal(rec.inputBoxAnswers.length, 0);
+    assert.ok(existsSync(join(parent2, "my-repo", ".git")));
+
+    // Into a folder that already has it: git's error is shown, nothing opened
+    rec.messages.length = 0;
+    rec.inputBoxAnswers.push(url);
+    await run("ifsGit.cloneRepository", { path: parent2 });
+    assert.ok(rec.messages.some((m: any) => m.level === "error" && /clone failed.*already exists/s.test(m.text)), JSON.stringify(rec.messages));
+  } finally {
+    await server.close();
+  }
 });

@@ -271,6 +271,11 @@ export class Git {
     else await this.exec(root, `branch ${shellQuote(name)}`);
   }
 
+  /** `git clone <url> <name>` run in `parent`; the repository ends up in parent/name. */
+  async clone(parent: string, url: string, name: string, credentials?: Credentials): Promise<void> {
+    await this.exec(parent, `clone -- ${shellQuote(url)} ${shellQuote(name)}`, { credentials });
+  }
+
   async fetch(root: string, credentials?: Credentials): Promise<void> {
     await this.exec(root, "fetch --prune", { credentials });
   }
@@ -503,6 +508,16 @@ export function isAuthFailure(stderr: string): boolean {
 }
 
 /** "https://user@host:port/path" → "https://host:port"; undefined for non-HTTP URLs. */
+/**
+ * Folder name git would give a clone of `url`: the last path segment without ".git"
+ * ("https://host/Coll/Proj/_git/my-repo" → "my-repo", "git@host:team/app.git" → "app").
+ */
+export function repositoryNameOf(url: string): string | undefined {
+  const path = url.trim().replace(/[?#].*$/, "").replace(/\/+$/, "").replace(/\.git$/i, "");
+  const name = path.split(/[/:\\]/).pop();
+  return name && !/^\.+$/.test(name) ? decodeURIComponent(name) : undefined;
+}
+
 export function originOf(url: string): string | undefined {
   const m = /^(https?):\/\/(?:[^@/]*@)?([^/?#]+)/i.exec(url.trim());
   return m ? `${m[1].toLowerCase()}://${m[2].toLowerCase()}` : undefined;

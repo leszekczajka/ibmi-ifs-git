@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0
+
+- **Clone Git Repository...**: clones a repository straight into the IFS (`git clone` runs in PASE) and opens it. From the Command Palette or the Source Control view's welcome buttons, paste the URL (taken from the clipboard when it holds one) and choose the IFS folder; from an IFS Browser folder's menu, the repository is cloned into that folder. Credentials are asked for and remembered as for pull/push. Azure DevOps' "Clone in VS Code" button always clones locally (it is handled by VS Code's own Git), so copy the HTTPS URL from its Clone dialog instead
+
 ## 0.6.0
 
 - **Open Git Repository...** and **Initialize Git Repository...** from the Command Palette suggest the folders of the typed IFS path as you type: git repositories are marked, choosing a folder enters it, the first item takes the typed path as it is

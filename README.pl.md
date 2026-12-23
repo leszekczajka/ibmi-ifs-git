@@ -25,6 +25,8 @@ a pliki otwierane są przez system plików Code for IBM i (`streamfile:`).
    - po prostu otwórz plik z repozytorium – rozszerzenie samo wykryje repozytorium (ustawienie `ifsGit.autoDetect`)
 
    Nowe repozytorium w katalogu IFS utworzysz przez prawy przycisk na katalogu → **Initialize Git Repository...** (albo przyciskiem w komunikacie „is not inside a git repository”).
+
+   Repozytorium sklonujesz do IFS przez prawy przycisk na katalogu docelowym → **Clone Git Repository...** (albo **IFS Git: Clone Git Repository...** z palety poleceń) i wklejenie adresu repozytorium. Przyciski typu „Clone in VS Code” z Azure DevOps zawsze klonują na dysk lokalny, więc skopiuj zamiast tego adres HTTPS z okna Clone.
 3. Pracuj w panelu Source Control jak zwykle: diff, stage/unstage, discard, commit, gałęzie, pull/push.
 
 Otwarte repozytoria są zapamiętywane per system i użytkownik i otwierane automatycznie po kolejnym połączeniu.

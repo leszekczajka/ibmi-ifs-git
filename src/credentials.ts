@@ -29,6 +29,14 @@ export class CredentialManager {
     return this.originByRoot.get(root) ?? undefined;
   }
 
+  /**
+   * Tell which remote a directory will belong to before it is a repository (clone target),
+   * so known credentials for that server are used and new ones are saved for it.
+   */
+  setOrigin(root: string, url: string) {
+    this.originByRoot.set(root, originOf(url) ?? null);
+  }
+
   /** Credentials already known for the repository's remote, if any. */
   async known(root: string): Promise<Credentials | undefined> {
     const origin = await this.originFor(root);
