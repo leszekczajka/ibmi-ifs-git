@@ -2,7 +2,7 @@
   "name": "ibmi-ifs-git",
   "displayName": "IFS Git for IBM i",
   "description": "Git Source Control for repositories cloned in the IFS on IBM i - runs git in PASE over the Code for IBM i SSH connection.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "leszekczajka",
   "author": {
     "name": "Leszek Czajka"
@@ -55,6 +55,12 @@
         "title": "Open Git Repository...",
         "category": "IFS Git",
         "icon": "$(repo)"
+      },
+      {
+        "command": "ifsGit.initRepository",
+        "title": "Initialize Git Repository...",
+        "category": "IFS Git",
+        "icon": "$(repo-create)"
       },
       {
         "command": "ifsGit.closeRepository",
@@ -442,6 +448,11 @@
           "when": "view == ifsBrowser && viewItem =~ /^(directory|shortcut)/"
         },
         {
+          "command": "ifsGit.initRepository",
+          "group": "ifsgit@2",
+          "when": "view == ifsBrowser && viewItem =~ /^(directory|shortcut)/"
+        },
+        {
           "command": "ifsGit.history.copyHash",
           "when": "view == ifsGit.history && viewItem =~ /^commit(-outgoing)?$/",
           "group": "inline"
@@ -527,7 +538,14 @@
           "icon": "$(history)"
         }
       ]
-    }
+    },
+    "viewsWelcome": [
+      {
+        "view": "scm",
+        "contents": "Git repositories cloned in the IFS on IBM i:\n[Open IFS Git Repository](command:ifsGit.openRepository)\n[Initialize IFS Git Repository](command:ifsGit.initRepository)\nOr right-click a directory in the IFS Browser.",
+        "when": "code-for-ibmi:connected && !ifsGit.hasRepositories"
+      }
+    ]
   },
   "scripts": {
     "build": "esbuild src/extension.ts --bundle --platform=node --target=node18 --external:vscode --outfile=dist/extension.js --sourcemap",

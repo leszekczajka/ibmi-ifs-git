@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as vscode from "vscode";
@@ -597,4 +597,104 @@ test("blame labels", async () => {
   assert.deepEqual(shiftBlame(base, [{ range: r(2, 2, 0, 0), text: "new\n" }]).lines, [A, A, U, B, A]);  // line pasted above line 3
   assert.deepEqual(shiftBlame(base, [{ range: r(1, 3, 0, 0), text: "" }]).lines, [A, A]);               // lines 2-3 deleted
   assert.equal(shiftBlame(base, []).commits.get(U)?.uncommitted, true);
+});
+
+test("Initialize Git Repository: from the 'not a repository' message, the folder menu and on existing repositories", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ifsgit-new-"));
+  const before = rec.sourceControls.length;
+
+  // Open on a plain folder: warning with an "Initialize Repository" button
+  rec.messages.length = 0;
+  rec.warningAnswers.push("Initialize Repository");
+  await run("ifsGit.openRepository", { path: dir });
+  await new Promise(r => setTimeout(r, 300));
+  assert.ok(rec.messages.some((m: any) => m.level === "warning" && m.text.includes("is not inside a git repository")));
+  assert.ok(existsSync(join(dir, ".git")), JSON.stringify(rec.messages));
+  assert.equal(rec.sourceControls.length, before + 1);
+  // The IFS Browser shows the new .git folder: the whole browser refreshed (path came from the message)
+  assert.ok(rec.executed.some((e: any) => e.id === "code-for-ibmi.refreshIFSBrowser"));
+  assert.equal(execSync("git symbolic-ref --short HEAD", { cwd: dir }).toString().trim(), execSync("git config --get init.defaultBranch || echo main", { cwd: dir, shell: "/bin/sh" }).toString().trim());
+
+  // Again on the same folder: already a repository, nothing re-created
+  rec.messages.length = 0;
+  await run("ifsGit.initRepository", { path: dir });
+  assert.ok(rec.messages.some((m: any) => m.level === "info" && /already a git repository/.test(m.text)));
+  assert.equal(rec.sourceControls.length, before + 1);
+
+  // A folder inside it: asks before creating a nested repository; "no" leaves it alone
+  mkdirSync(join(dir, "sub"));
+  rec.warningAnswers.push(undefined);
+  await run("ifsGit.initRepository", { path: join(dir, "sub") });
+  assert.ok(!existsSync(join(dir, "sub", ".git")));
+  rec.warningAnswers.push("Initialize");
+  const node = { path: join(dir, "sub") + "/" };
+  await run("ifsGit.initRepository", node);
+  // ...from the IFS Browser: only that folder is refreshed
+  assert.ok(rec.executed.some((e: any) => e.id === "code-for-ibmi.refreshIFSBrowserItem" && e.args[0] === node));
+  assert.ok(existsSync(join(dir, "sub", ".git")));
+  assert.equal(rec.sourceControls.length, before + 2);
+});
+
+test("Source Control welcome offers IFS repositories when connected and none is open", async () => {
+  const pkg = JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8"));
+  const welcome = pkg.contributes.viewsWelcome.find((v: any) => v.view === "scm");
+  assert.equal(welcome.when, "code-for-ibmi:connected && !ifsGit.hasRepositories");
+  const linked = [...welcome.contents.matchAll(/\(command:([\w.]+)\)/g)].map((m: any) => m[1]);
+  assert.deepEqual(linked, ["ifsGit.openRepository", "ifsGit.initRepository"]);
+  for (const id of linked) assert.ok(rec.commands.has(id), id);
+});
+
+test("directory box suggests subfolders, enters folders and opens repositories", async () => {
+  const { pickDirectory, splitTyped } = await import("../src/pickDirectory");
+  assert.deepEqual(splitTyped("/home/u/pro"), ["/home/u/", "pro"]);
+  assert.deepEqual(splitTyped("/home/u/"), ["/home/u/", ""]);
+
+  const tree: Record<string, { name: string; repo: boolean }[]> = {
+    "/home/u/": [{ name: "app", repo: true }, { name: "docs", repo: false }],
+    "/home/u/docs/": [{ name: "site", repo: true }],
+  };
+  const listed: string[] = [];
+  const list = async (d: string) => { listed.push(d); return tree[d] ?? []; };
+  const settle = () => new Promise(r => setTimeout(r, 10));
+  const labels = (qp: any) => qp.items.map((i: any) => i.label);
+
+  // Open: a repository is opened at once; a plain folder is entered
+  let box: any;
+  rec.quickPickDrivers.push((qp: any) => { box = qp; });
+  const opened = pickDirectory({ title: "t", acceptLabel: "Open", initial: "/home/u/", list, repositoriesAccept: true });
+  await settle();
+  assert.deepEqual(labels(box), ["$(check) Open /home/u", "$(repo) /home/u/app", "$(folder) /home/u/docs"]);
+  box.accept(box.items[2]);              // docs: entered, not opened
+  await settle();
+  assert.equal(box.value, "/home/u/docs/");
+  assert.deepEqual(labels(box), ["$(check) Open /home/u/docs", "$(repo) /home/u/docs/site"]);
+  box.type("/home/u/docs/si");           // same directory: no new listing
+  assert.deepEqual(listed, ["/home/u/", "/home/u/docs/"]);
+  box.accept(box.items[1]);
+  assert.equal(await opened, "/home/u/docs/site");
+
+  // Typed path accepted as is (first item), trailing slash dropped
+  rec.quickPickDrivers.push((qp: any) => { box = qp; });
+  const typed = pickDirectory({ title: "t", acceptLabel: "Open", initial: "/home/u/", list, repositoriesAccept: true });
+  await settle();
+  box.type("/somewhere/else/");
+  box.accept(box.items[0]);
+  assert.equal(await typed, "/somewhere/else");
+
+  // Initialize: repositories are folders to enter, the first item initializes the typed folder
+  rec.quickPickDrivers.push((qp: any) => { box = qp; });
+  const init = pickDirectory({ title: "t", acceptLabel: "Initialize repository in", initial: "/home/u/", list, repositoriesAccept: false });
+  await settle();
+  box.accept(box.items[1]);              // app (a repository): entered
+  await settle();
+  assert.equal(box.value, "/home/u/app/");
+  box.accept(box.items[0]);
+  assert.equal(await init, "/home/u/app");
+
+  // Escape
+  rec.quickPickDrivers.push((qp: any) => { box = qp; });
+  const cancelled = pickDirectory({ title: "t", acceptLabel: "Open", initial: "/home/u/", list, repositoriesAccept: true });
+  await settle();
+  box.hide();
+  assert.equal(await cancelled, undefined);
 });

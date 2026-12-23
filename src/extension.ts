@@ -6,6 +6,7 @@ import { Git, GitError, RootLookup } from "./git";
 import { CredentialManager } from "./credentials";
 import { HistoryView } from "./history";
 import { BlameController } from "./blame";
+import { pickDirectory } from "./pickDirectory";
 import { editorUriFor, errorText, letterDecoration, Repository, Resource, streamfileUri, streamfileUriVariants } from "./repository";
 import { GroupId } from "./status";
 
@@ -216,7 +217,9 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
       if (!opts.silent) vscode.window.showErrorMessage("Connect to IBM i with Code for IBM i first.");
       return undefined;
     }
-    const existing = this.findByPath(path);
+    // Only an exact match: a folder inside an open repository can be a nested repository of its own
+    // (git decides below). Automatic detection skips files of open repositories before calling this.
+    const existing = this.repositories.get(path);
     if (existing) return existing;
 
     let found: RootLookup;
@@ -227,7 +230,10 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
       return undefined;
     }
     if (found.kind === "not-repo") {
-      if (!opts.silent) vscode.window.showWarningMessage(`IFS Git: '${path}' is not inside a git repository.`);
+      if (!opts.silent) {
+        vscode.window.showWarningMessage(`IFS Git: '${path}' is not inside a git repository.`, "Initialize Repository")
+          .then(choice => { if (choice) vscode.commands.executeCommand("ifsGit.initRepository", path); });
+      }
       return undefined;
     }
     if (found.kind === "git-not-found") {
@@ -418,18 +424,75 @@ function registerCommands(context: vscode.ExtensionContext, mgr: RepositoryManag
     return map;
   };
 
+  const withSlash = (p: string) => (p.endsWith("/") ? p : p + "/");
+
+  /** A directory from an IFS Browser node, a streamfile: URI or a plain path. */
+  const directoryArg = (arg?: any): string | undefined => {
+    if (typeof arg === "string") return arg;
+    if (arg && typeof arg.path === "string" && !(arg instanceof vscode.Uri)) return arg.path; // IFS Browser node
+    if (arg instanceof vscode.Uri && arg.scheme === "streamfile") return arg.path;
+    return undefined;
+  };
+
+  reg("ifsGit.initRepository", async (arg?: any) => {
+    if (!mgr.c4i.isConnected) {
+      vscode.window.showErrorMessage("Connect to IBM i with Code for IBM i first.");
+      return;
+    }
+    let path = directoryArg(arg);
+    if (!path) {
+      path = await pickDirectory({
+        title: "IFS Git: Initialize Git Repository",
+        acceptLabel: "Initialize repository in",
+        initial: withSlash(mgr.c4i.homeDirectory ?? "/home"),
+        list: dir => mgr.gitClient.listDirectories(dir),
+        repositoriesAccept: false,
+      });
+    }
+    path = path?.trim().replace(/(.)\/+$/, "$1");
+    if (!path) return;
+
+    const found = await mgr.gitClient.locateRoot(path).catch(() => undefined);
+    if (found?.kind === "repo" && found.root === path) {
+      vscode.window.showInformationMessage(`IFS Git: '${path}' is already a git repository.`);
+    } else {
+      if (found?.kind === "repo") {
+        const answer = await vscode.window.showWarningMessage(
+          `'${path}' is inside the git repository '${found.root}'. Create a separate repository in it anyway?`,
+          { modal: true }, "Initialize");
+        if (answer !== "Initialize") return;
+      }
+      try {
+        await mgr.gitClient.init(path);
+      } catch (e) {
+        vscode.window.showErrorMessage(`IFS Git: ${errorText(e)}`);
+        return;
+      }
+      // Show the new .git directory: refresh just the folder when the command came from the
+      // IFS Browser (keeps the tree expanded), else the whole browser.
+      const fromBrowser = arg && typeof arg === "object" && !(arg instanceof vscode.Uri) && typeof arg.path === "string";
+      Promise.resolve(fromBrowser
+        ? vscode.commands.executeCommand("code-for-ibmi.refreshIFSBrowserItem", arg)
+        : vscode.commands.executeCommand("code-for-ibmi.refreshIFSBrowser")).catch(() => undefined);
+    }
+    const repo = await mgr.open(path, { persist: true, silent: false });
+    if (repo) {
+      mgr.select(repo);
+      vscode.commands.executeCommand("workbench.view.scm");
+    }
+  });
+
   reg("ifsGit.openRepository", async (arg?: any) => {
-    let path: string | undefined;
-    if (arg && typeof arg.path === "string" && !(arg instanceof vscode.Uri)) path = arg.path; // IFS Browser node
-    else if (arg instanceof vscode.Uri && arg.scheme === "streamfile") path = arg.path;
+    let path = directoryArg(arg);
     if (!path) {
       const active = vscode.window.activeTextEditor?.document.uri;
       const suggestion = active?.scheme === "streamfile" ? posix.dirname(active.path) : mgr.c4i.homeDirectory ?? "/home";
-      path = await vscode.window.showInputBox({
+      path = await pickDirectory({
         title: "IFS Git: Open Git Repository",
-        prompt: "IFS directory inside a git repository (cloned in PASE)",
-        value: suggestion,
-        ignoreFocusOut: true,
+        acceptLabel: "Open",
+        initial: withSlash(suggestion),
+        list: dir => mgr.gitClient.listDirectories(dir),
+        repositoriesAccept: true,
       });
     }
     if (!path) return;

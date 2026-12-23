@@ -152,6 +152,30 @@ export class Git {
     return { kind: "error", message: GitError.describe(result) };
   }
 
+  /**
+   * Create an empty repository in `directory` (`git init`). Unless git is configured with
+   * init.defaultBranch, the first branch is named `main`, like VS Code's own Git does; older PASE
+   * git versions would otherwise use `master` and do not know `git init -b`.
+   */
+  async init(directory: string): Promise<void> {
+    await this.exec(directory, "init");
+    const configured = await this.exec(directory, "config --get init.defaultBranch", { allowFailure: true });
+    if (!configured.stdout.trim()) await this.exec(directory, "symbolic-ref HEAD refs/heads/main");
+  }
+
+  /**
+   * Subdirectories of an IFS directory (hidden ones left out), each marked when it holds a git
+   * repository (has a .git entry). Empty when the directory does not exist. Plain shell, no git.
+   */
+  async listDirectories(directory: string, limit = 500): Promise<{ name: string; repo: boolean }[]> {
+    const script = `cd ${shellQuote(directory)} 2>/dev/null || exit 0; ` +
+      `for d in */; do [ -d "$d" ] || continue; n="\${d%/}"; ` +
+      `if [ -e "$n/.git" ]; then echo "R $n"; else echo "D $n"; fi; done | head -n ${limit}`;
+    const result = await this.runner.run({ command: script, cwd: "/" });
+    return result.stdout.split("\n").filter(l => /^[RD] ./.test(l))
+      .map(l => ({ name: l.substring(2), repo: l[0] === "R" }));
+  }
+
   /** Returns the repository root for a directory, or undefined if it is not inside a work tree. */
   async findRoot(directory: string): Promise<string | undefined> {
     const found = await this.locateRoot(directory);

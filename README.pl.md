@@ -21,8 +21,10 @@ a pliki otwierane są przez system plików Code for IBM i (`streamfile:`).
 1. Połącz się z IBM i w Code for IBM i.
 2. Otwórz repozytorium na jeden ze sposobów:
    - w **IFS Browser**: prawy przycisk na katalogu → **Open Git Repository...**
-   - `Ctrl+Shift+P` → **IFS Git: Open Git Repository...** i podaj ścieżkę w IFS
+   - `Ctrl+Shift+P` → **IFS Git: Open Git Repository...** i podaj ścieżkę w IFS (podpowiadane są foldery wpisanej ścieżki, repozytoria są oznaczone)
    - po prostu otwórz plik z repozytorium – rozszerzenie samo wykryje repozytorium (ustawienie `ifsGit.autoDetect`)
+
+   Nowe repozytorium w katalogu IFS utworzysz przez prawy przycisk na katalogu → **Initialize Git Repository...** (albo przyciskiem w komunikacie „is not inside a git repository”).
 3. Pracuj w panelu Source Control jak zwykle: diff, stage/unstage, discard, commit, gałęzie, pull/push.
 
 Otwarte repozytoria są zapamiętywane per system i użytkownik i otwierane automatycznie po kolejnym połączeniu.

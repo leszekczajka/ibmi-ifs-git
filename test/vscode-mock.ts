@@ -65,6 +65,8 @@ export const recorded = {
   clipboard: "",
   activeEditorListeners: [] as ((e: any) => void)[],
   selectionListeners: [] as ((e: any) => void)[],
+  /** Drives the next quick pick box; without one, the box takes the next input box answer as typed text. */
+  quickPickDrivers: [] as ((qp: any) => void)[],
   documentChangeListeners: [] as ((e: any) => void)[],
 };
 
@@ -118,6 +120,25 @@ export const window = {
   showWarningMessage: msg("warning"),
   showErrorMessage: msg("error"),
   async showInputBox(_o: any) { return recorded.inputBoxAnswers.shift(); },
+  createQuickPick() {
+    const h: Record<string, ((...a: any[]) => void)[]> = { value: [], accept: [], hide: [] };
+    const on = (k: string) => (f: any) => { h[k].push(f); return { dispose() {} }; };
+    const qp: any = {
+      items: [], selectedItems: [], activeItems: [], value: "", busy: false,
+      onDidChangeValue: on("value"), onDidAccept: on("accept"), onDidHide: on("hide"),
+      type(v: string) { qp.value = v; h.value.forEach(f => f(v)); },
+      accept(item?: any) { qp.selectedItems = item ? [item] : []; qp.activeItems = qp.selectedItems; h.accept.forEach(f => f()); },
+      hide() { h.hide.forEach(f => f()); },
+      dispose() {},
+      show() {
+        const driver = recorded.quickPickDrivers.shift();
+        if (driver) { setTimeout(() => driver(qp), 0); return; }
+        const answer = recorded.inputBoxAnswers.shift();
+        setTimeout(() => { if (answer === undefined) qp.hide(); else { qp.type(answer); qp.accept(); } }, 0);
+      },
+    };
+    return qp;
+  },
   async showQuickPick(items: any[], _o: any) { const f = recorded.quickPickAnswers.shift(); return f ? f(items) : undefined; },
   async withProgress(_o: any, task: () => Promise<any>) { return task(); },
   registerFileDecorationProvider(p: any) { recorded.decorationProviders.push(p); return { dispose() {} }; },

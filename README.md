@@ -43,8 +43,10 @@ Typical use: a Node.js, Python or ILE project cloned with `git clone` in PASE, e
 1. Connect to your IBM i with Code for IBM i.
 2. Open a repository in one of these ways:
    - in the **IFS Browser**, right-click a directory → **Open Git Repository...**
-   - run **IFS Git: Open Git Repository...** from the Command Palette and enter an IFS path
+   - run **IFS Git: Open Git Repository...** from the Command Palette and enter an IFS path (the folders of the typed path are suggested, repositories marked)
    - just open a file from the repository – the repository is detected automatically (`ifsGit.autoDetect`)
+
+   To start a new repository in an IFS directory, right-click it → **Initialize Git Repository...** (or use the button in the "not inside a git repository" message).
 3. Work in the Source Control view as usual.
 
 ## Settings

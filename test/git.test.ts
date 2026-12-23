@@ -383,3 +383,38 @@ test("blame: authors per line, unsaved contents, previous commit, untracked file
   writeFileSync(join(dir, "new.js"), "x\n");
   assert.equal(await git.blame(dir, "new.js"), undefined);
 });
+
+test("init creates a repository on branch main unless init.defaultBranch is set", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ifsgit-init-"));
+  // A global git config of its own, so the test neither sees nor changes the machine's
+  const globalConfig = join(mkdtempSync(join(tmpdir(), "ifsgit-gcfg-")), "gitconfig");
+  writeFileSync(globalConfig, "");
+  const prev = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = globalConfig;
+  try {
+    await git.init(dir);
+    assert.equal(await git.findRoot(dir), dir);
+    assert.equal(execSync("git symbolic-ref HEAD", { cwd: dir }).toString().trim(), "refs/heads/main");
+
+    const other = mkdtempSync(join(tmpdir(), "ifsgit-init2-"));
+    execSync("git config --global init.defaultBranch trunk");
+    await git.init(other);
+    assert.equal(execSync("git symbolic-ref HEAD", { cwd: other }).toString().trim(), "refs/heads/trunk");
+  } finally {
+    if (prev === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = prev;
+  }
+});
+
+test("listDirectories lists subdirectories and marks git repositories", async () => {
+  const base = mkdtempSync(join(tmpdir(), "ifsgit-ls-"));
+  mkdirSync(join(base, "plain"));
+  mkdirSync(join(base, "with space"));
+  mkdirSync(join(base, ".hidden"));
+  writeFileSync(join(base, "file.txt"), "x");
+  execSync("git init -q repo", { cwd: base });
+  assert.deepEqual(await git.listDirectories(base), [
+    { name: "plain", repo: false }, { name: "repo", repo: true }, { name: "with space", repo: false },
+  ]);
+  assert.deepEqual(await git.listDirectories(join(base, "missing")), []);
+  assert.deepEqual(await git.listDirectories(join(base, "plain")), []);
+});

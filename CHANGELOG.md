@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- **Open Git Repository...** and **Initialize Git Repository...** from the Command Palette suggest the folders of the typed IFS path as you type: git repositories are marked, choosing a folder enters it, the first item takes the typed path as it is
+- When no repository is open, the Source Control view offers **Open IFS Git Repository** and **Initialize IFS Git Repository** buttons (while connected to IBM i), next to VS Code's own Open Folder / Clone Repository
+- **Initialize Git Repository...** in the IFS Browser folder menu and the Command Palette, and as a button in the "not inside a git repository" message: runs `git init` in the folder and opens the new repository. The first branch is `main` unless git's `init.defaultBranch` says otherwise. A folder inside an open repository can be opened or initialized as a repository of its own
+
 ## 0.5.0
 
 - Blame: the line with the cursor shows who last changed it, when and why in the same format as VS Code's own Git blame ("commit message, Author (3 days ago)"); the hover shows the commit with buttons to copy its hash, open its changes to the file and open the blame settings. **IFS Git: Toggle File Blame** shows the author of every line. One git command per file version; while you type, the blame moves with the text (changed lines show as uncommitted) and unsaved changes are blamed too, so line numbers match the editor. Setting `ifsGit.blame.currentLine` turns the cursor-line text off
