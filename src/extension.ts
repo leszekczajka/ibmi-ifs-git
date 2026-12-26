@@ -366,7 +366,7 @@ function registerCommands(context: vscode.ExtensionContext, mgr: RepositoryManag
         await fn(...args);
       } catch (e) {
         const lock = e instanceof GitError ? e.staleLockFile : undefined;
-        if (lock && e instanceof GitError) {
+        if (lock && e instanceof GitError && await mgr.gitClient.lockFileExists(e.cwd, lock).catch(() => false)) {
           await offerLockRemoval(mgr, e.cwd, lock);
           return;
         }
@@ -753,9 +753,125 @@ function registerCommands(context: vscode.ExtensionContext, mgr: RepositoryManag
     const name = await vscode.window.showInputBox({
       prompt: "New branch name (created from the current HEAD)",
       ignoreFocusOut: true,
-      validateInput: v => (/^[^\s~^:?*\[\\]+$/.test(v) && !v.includes("..") ? undefined : "Invalid branch name"),
+      validateInput: v => branchNameValid(v.trim()),
     });
     if (name) await repo.createBranch(name.trim());
+  });
+
+  const branchNameValid = (v: string) =>
+    (/^[^\s~^:?*\[\\]+$/.test(v) && !v.includes("..") && !v.startsWith("-") && !v.endsWith("/") && !v.endsWith(".lock")
+      ? undefined : "Invalid branch name");
+
+  /** Split "origin/feature/x" into the remote and branch, using the repository's remote names. */
+  const splitRemoteRef = (name: string, remotes: string[]) => {
+    const remote = [...remotes].sort((a, b) => b.length - a.length).find(r => name.startsWith(r + "/"));
+    return remote ? { remote, branch: name.substring(remote.length + 1) } : undefined;
+  };
+
+  reg("ifsGit.merge", async (arg?: unknown) => {
+    const repo = await pickRepo(arg);
+    if (!repo) return;
+    const current = repo.branchName;
+    const refs = (await repo.refs()).filter(r => r.type !== "tag" && !(r.type === "local" && r.name === current));
+    if (refs.length === 0) {
+      vscode.window.showInformationMessage("IFS Git: there is no other branch to merge.");
+      return;
+    }
+    const picked = await vscode.window.showQuickPick(
+      refs.map(r => ({ label: `${r.type === "local" ? "$(git-branch)" : "$(cloud)"} ${r.name}`, description: r.type === "remote" ? "remote branch" : "", ref: r.name })),
+      { placeHolder: `Select a branch to merge into '${current ?? "HEAD"}'` });
+    if (!picked) return;
+    const { conflicts } = await repo.merge(picked.ref);
+    if (conflicts) {
+      const n = repo.conflictCount;
+      const choice = await vscode.window.showWarningMessage(
+        `IFS Git: merging '${picked.ref}' left conflicts in ${n} file${n === 1 ? "" : "s"} (Merge Changes). ` +
+        "Resolve them, stage the files and commit, or abort the merge.", "Abort Merge");
+      if (choice) await repo.mergeAbort();
+    }
+  });
+
+  reg("ifsGit.mergeAbort", async (arg?: unknown) => {
+    const repo = await pickRepo(arg);
+    if (!repo) return;
+    if (!(await repo.mergeInProgress())) {
+      vscode.window.showInformationMessage("IFS Git: no merge is in progress.");
+      return;
+    }
+    const answer = await vscode.window.showWarningMessage(
+      "Abort the merge? Changes made while resolving conflicts are lost.", { modal: true }, "Abort Merge");
+    if (answer) await repo.mergeAbort();
+  });
+
+  reg("ifsGit.renameBranch", async (arg?: unknown) => {
+    const repo = await pickRepo(arg);
+    if (!repo) return;
+    const from = repo.branchName;
+    if (!from) throw new Error("HEAD is detached; check out a branch first.");
+    const to = (await vscode.window.showInputBox({
+      prompt: `New name for branch '${from}'`, value: from, ignoreFocusOut: true, validateInput: branchNameValid,
+    }))?.trim();
+    if (!to || to === from) return;
+    const upstream = await repo.upstreamOf(from);
+    await repo.renameBranch(from, to);
+    if (!upstream) return;
+    const answer = await vscode.window.showInformationMessage(
+      `Rename '${upstream.branch}' on ${upstream.remote} too? This pushes '${to}' to ${upstream.remote} and deletes '${upstream.branch}' there.`,
+      { modal: true }, "Rename on Server", "Only Locally");
+    if (answer !== "Rename on Server") return;
+    await repo.pushBranch(upstream.remote, to);
+    await repo.deleteRemoteBranch(upstream.remote, upstream.branch);
+  });
+
+  reg("ifsGit.deleteBranch", async (arg?: unknown) => {
+    const repo = await pickRepo(arg);
+    if (!repo) return;
+    const current = repo.branchName;
+    const locals = (await repo.refs()).filter(r => r.type === "local" && r.name !== current);
+    if (locals.length === 0) {
+      vscode.window.showInformationMessage("IFS Git: there is no other local branch to delete.");
+      return;
+    }
+    const picked = await vscode.window.showQuickPick(
+      locals.map(r => ({ label: `$(git-branch) ${r.name}`, name: r.name })), { placeHolder: "Select a branch to delete" });
+    if (!picked) return;
+    const upstream = await repo.upstreamOf(picked.name);
+    try {
+      await repo.deleteBranch(picked.name, false);
+    } catch (e) {
+      if (!(e instanceof GitError) || !e.isNotFullyMerged) throw e;
+      const force = await vscode.window.showWarningMessage(
+        `The branch '${picked.name}' is not fully merged. Delete it anyway? Its commits that are not on another branch will be lost.`,
+        { modal: true }, "Force Delete");
+      if (!force) return;
+      await repo.deleteBranch(picked.name, true);
+    }
+    if (!upstream) return;
+    const remoteRefs = (await repo.refs()).filter(r => r.type === "remote").map(r => r.name);
+    if (!remoteRefs.includes(`${upstream.remote}/${upstream.branch}`)) return;
+    const answer = await vscode.window.showInformationMessage(
+      `Delete '${upstream.branch}' on ${upstream.remote} too?`, { modal: true }, "Delete on Server", "Only Locally");
+    if (answer === "Delete on Server") await repo.deleteRemoteBranch(upstream.remote, upstream.branch);
+  });
+
+  reg("ifsGit.deleteRemoteBranch", async (arg?: unknown) => {
+    const repo = await pickRepo(arg);
+    if (!repo) return;
+    const remotes = await repo.remotes();
+    const items = (await repo.refs()).filter(r => r.type === "remote")
+      .map(r => ({ r, split: splitRemoteRef(r.name, remotes) }))
+      .filter(x => x.split)
+      .map(x => ({ label: `$(cloud) ${x.r.name}`, ...x.split! }));
+    if (items.length === 0) {
+      vscode.window.showInformationMessage("IFS Git: there are no remote branches (try Fetch first).");
+      return;
+    }
+    const picked = await vscode.window.showQuickPick(items, { placeHolder: "Select a remote branch to delete" });
+    if (!picked) return;
+    const answer = await vscode.window.showWarningMessage(
+      `Delete the branch '${picked.branch}' on ${picked.remote}? It is removed for everyone using the repository.`,
+      { modal: true }, "Delete");
+    if (answer) await repo.deleteRemoteBranch(picked.remote, picked.branch);
   });
 
   // -- remotes

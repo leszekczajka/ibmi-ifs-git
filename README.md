@@ -19,11 +19,12 @@ Typical use: a Node.js, Python or ILE project cloned with `git clone` in PASE, e
 - Stage, unstage and discard single files or whole groups
 - Commit (`Ctrl+Enter`), amend, optional "smart commit" when nothing is staged
 - Current branch in the status bar: checkout local/remote branches and tags, create branches
+- Branch menu (`...` → Branch, same layout as VS Code's own Git): merge (with abort), rename, delete local and remote branches, publish
 - Fetch, pull, push, publish (push with upstream), sync (pull + push), stash / stash pop
 - **IFS Git: History** view: commits of the current branch (unpushed ones marked), the files each commit changed, and their diffs
 - **Blame**: who last changed the line with the cursor, shown at the end of the line (hover for details and the commit's changes to the file); **IFS Git: Toggle File Blame** (Command Palette or editor context menu) shows the author of every line
 - Status letters (M, A, D, U, …) in the Explorer and on editor tabs
-- Open, unmodified editors are reloaded after checkout, pull, discard and stash
+- Open, unmodified editors are reloaded after checkout, pull, merge, discard and stash
 - Repositories are remembered per system and user and reopened on the next connection
 
 ## Requirements

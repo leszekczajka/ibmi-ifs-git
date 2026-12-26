@@ -8,7 +8,7 @@ import { spawn, execSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, renameSync, unlinkSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Git } from "../src/git";
+import { Git, GitError } from "../src/git";
 import { Runner, RunOptions, RunResult } from "../src/runner";
 import { groupStatus, parseStatusV2 } from "../src/status";
 
@@ -427,4 +427,60 @@ test("repositoryNameOf takes the folder name git would use", () => {
   assert.equal(repositoryNameOf("https://host/a/My%20Repo/"), "My Repo");
   assert.equal(repositoryNameOf("https://host/"), "host");
   assert.equal(repositoryNameOf(""), undefined);
+});
+
+test("branch operations: merge (with conflicts and abort), rename, delete, upstream", async () => {
+  const { dir } = makeRepo();
+  const sh = (c: string) => execSync(c, { cwd: dir, shell: "/bin/sh" }).toString().trim();
+  writeFileSync(join(dir, "f.txt"), "base\n");
+  sh("git add . && git commit -qm base");
+  const main = sh("git symbolic-ref --short HEAD");
+
+  // Clean merge
+  sh("git checkout -qb feature && echo extra > g.txt && git add . && git commit -qm feature && git checkout -q " + main);
+  assert.deepEqual(await git.merge(dir, "feature"), { conflicts: false });
+  assert.ok(existsSync(join(dir, "g.txt")));
+  assert.equal(await git.mergeInProgress(dir), false);
+
+  // Conflicting merge, then abort
+  sh(`git checkout -qb other && echo theirs > f.txt && git commit -qam theirs && git checkout -q ${main} && echo ours > f.txt && git commit -qam ours`);
+  assert.deepEqual(await git.merge(dir, "other"), { conflicts: true });
+  assert.equal(await git.mergeInProgress(dir), true);
+  assert.match(readFileSync(join(dir, "f.txt"), "utf8"), /<<<<<<<.*\n/);
+  await git.mergeAbort(dir);
+  assert.equal(await git.mergeInProgress(dir), false);
+  assert.equal(readFileSync(join(dir, "f.txt"), "utf8"), "ours\n");
+
+  // A failing merge that is not a conflict is an error
+  await assert.rejects(git.merge(dir, "no-such-branch"), GitError);
+
+  // Rename, delete (unmerged needs force)
+  await git.renameBranch(dir, "other", "renamed");
+  assert.equal(sh("git branch --list renamed"), "renamed");
+  await assert.rejects(git.deleteBranch(dir, "renamed", false), (e: any) => e instanceof GitError && e.isNotFullyMerged);
+  await git.deleteBranch(dir, "renamed", true);
+  assert.equal(sh("git branch --list renamed"), "");
+  await git.deleteBranch(dir, "feature", false); // merged: fine without force
+
+  // Upstream of a branch
+  assert.equal(await git.upstreamOf(dir, main), undefined);
+  sh(`git config branch.${main}.remote origin && git config branch.${main}.merge refs/heads/team/${main}`);
+  assert.deepEqual(await git.upstreamOf(dir, main), { remote: "origin", branch: `team/${main}` });
+});
+
+test("staleLockFile: config lock errors without a reason (PASE git) and lockFileExists", async () => {
+  const { dir } = makeRepo();
+  const e = new GitError("git branch -m a b", {
+    code: 128, stdout: "",
+    stderr: "error: could not lock config file .git/config\nfatal: branch is renamed, but update of config-file failed\n",
+  } as any, dir);
+  assert.equal(e.staleLockFile, join(dir, ".git", "config.lock"));
+  assert.equal(await git.lockFileExists(dir, e.staleLockFile!), false);
+  writeFileSync(join(dir, ".git", "config.lock"), "");
+  assert.equal(await git.lockFileExists(dir, e.staleLockFile!), true);
+  await git.removeLockFile(dir, e.staleLockFile!);
+  assert.equal(existsSync(join(dir, ".git", "config.lock")), false);
+  // Unrelated "could not lock" messages are not lock-file problems
+  const other = new GitError("git x", { code: 1, stdout: "", stderr: "error: could not lock config file /etc/gitconfig: Permission denied\n" } as any, dir);
+  assert.equal(other.staleLockFile, undefined);
 });

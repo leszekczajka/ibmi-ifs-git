@@ -740,3 +740,95 @@ test("Clone Git Repository: asks for credentials, clones into the IFS folder and
     await server.close();
   }
 });
+
+test("Branch menu: merge with conflicts, rename and delete locally and on the server", async () => {
+  const { startGitHttpServer } = await import("./http-git-server");
+  const base = mkdtempSync(join(tmpdir(), "ifsgit-branchsrv-"));
+  execSync("git init -q --bare -b main repo.git && git -C repo.git config http.receivepack true", { cwd: base });
+  const server = await startGitHttpServer(base, "leszek", "pw");
+  secrets.set(`ifsGit.credentials:${server.url}`, JSON.stringify({ username: "leszek", password: "pw" }));
+  try {
+    const dir = mkdtempSync(join(tmpdir(), "ifsgit-branches-"));
+    const sh = (c: string) => execSync(c, { cwd: dir, shell: "/bin/sh" }).toString().trim();
+    // Commands that talk to the HTTP server must not block the event loop the server runs on
+    const { exec } = await import("node:child_process");
+    const shAsync = (c: string) => new Promise<string>((res, rej) =>
+      exec(c, { cwd: dir, shell: "/bin/sh" }, (err, out) => (err ? rej(err) : res(String(out).trim()))));
+    const auth = server.url.replace("://", "://leszek:pw@");
+    sh(`git init -q -b main && git config user.email t@t && git config user.name T && echo base > f.txt && git add . && git commit -qm base && git remote add origin ${server.url}/repo.git`);
+    await shAsync(`git push -q ${auth}/repo.git main && git fetch -q origin 2>/dev/null; git branch -q --set-upstream-to=origin/main main 2>/dev/null || true`);
+    sh("git checkout -qb topic && echo theirs > f.txt && git commit -qam theirs");
+    await shAsync(`git push -q ${auth}/repo.git topic && git -c credential.helper= fetch -q ${auth}/repo.git '+refs/heads/*:refs/remotes/origin/*' && git branch -q --set-upstream-to=origin/topic topic`);
+    sh("git checkout -q main && echo ours > f.txt && git commit -qam ours");
+    rec.inputBoxAnswers.push(dir);
+    await run("ifsGit.openRepository");
+    const sc = rec.sourceControls[rec.sourceControls.length - 1];
+    const pick = (name: string) => (items: any[]) => items.find(i => i.label.endsWith(` ${name}`));
+
+    // Merge with a conflict: warning offers Abort Merge
+    rec.messages.length = 0;
+    rec.quickPickAnswers.push(pick("topic"));
+    rec.warningAnswers.push("Abort Merge");
+    await run("ifsGit.merge", sc);
+    const warn = rec.messages.find((m: any) => m.level === "warning")!;
+    assert.match(warn.text, /conflicts in 1 file \(Merge Changes\)/);
+    assert.equal(sh("git rev-parse -q --verify MERGE_HEAD || echo none"), "none");
+    assert.equal(readFileSync(join(dir, "f.txt"), "utf8"), "ours\n");
+
+    // Abort Merge when nothing is merging
+    rec.messages.length = 0;
+    await run("ifsGit.mergeAbort", sc);
+    assert.ok(rec.messages.some((m: any) => /no merge is in progress/.test(m.text)));
+
+    // Rename the published current branch, also on the server
+    sh("git checkout -q topic");
+    await run("ifsGit.refresh", sc);
+    rec.inputBoxAnswers.push("topic-2");
+    rec.infoAnswers.push("Rename on Server");
+    await run("ifsGit.renameBranch", sc);
+    assert.equal(sh("git symbolic-ref --short HEAD"), "topic-2");
+    assert.equal(sh("git rev-parse --abbrev-ref topic-2@{upstream}"), "origin/topic-2");
+    const serverBranches = () => execSync("git branch --list", { cwd: join(base, "repo.git") }).toString();
+    assert.match(serverBranches(), /topic-2/);
+    assert.doesNotMatch(serverBranches(), /\btopic\n/);
+
+    // Delete it (not merged into main): force, then also on the server
+    sh("git checkout -q main");
+    await run("ifsGit.refresh", sc);
+    rec.messages.length = 0;
+    rec.quickPickAnswers.push(pick("topic-2"));
+    rec.warningAnswers.push("Force Delete");
+    rec.infoAnswers.push("Delete on Server");
+    await run("ifsGit.deleteBranch", sc);
+    assert.deepEqual(rec.messages.filter((m: any) => m.level === "error"), []);
+    assert.equal(sh("git branch --list topic-2"), "");
+    assert.doesNotMatch(serverBranches(), /topic-2/);
+
+    // Delete Remote Branch
+    await shAsync(`git push -q ${auth}/repo.git main:extra && git fetch -q ${auth}/repo.git '+refs/heads/*:refs/remotes/origin/*'`);
+    rec.quickPickAnswers.push(pick("origin/extra"));
+    rec.warningAnswers.push("Delete");
+    await run("ifsGit.deleteRemoteBranch", sc);
+    assert.doesNotMatch(serverBranches(), /extra/);
+  } finally {
+    await server.close();
+  }
+});
+
+test("menus: IFS Git title and Repositories row menus use the built-in Git layout", () => {
+  const pkg = JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8"));
+  const ids = new Set(pkg.contributes.commands.map((c: any) => c.command));
+  for (const [menu, entries] of Object.entries<any[]>(pkg.contributes.menus)) {
+    for (const e of entries) if (e.command) assert.ok(ids.has(e.command), `${menu}: ${e.command}`);
+  }
+  const branch = pkg.contributes.menus["ifsGit.branchMenu"].map((e: any) => e.command);
+  assert.deepEqual(branch, ["ifsGit.merge", "ifsGit.mergeAbort", "ifsGit.createBranch", "ifsGit.renameBranch",
+    "ifsGit.deleteBranch", "ifsGit.deleteRemoteBranch", "ifsGit.publish"]);
+  // Repositories view row: "scm/repository" (inline Sync button + "..." menu); right-click: "scm/sourceControl"
+  const row = pkg.contributes.menus["scm/repository"];
+  assert.ok(row.some((e: any) => e.command === "ifsGit.sync" && e.group.startsWith("inline")));
+  assert.ok(row.some((e: any) => e.submenu === "ifsGit.branchMenu"));
+  const context = pkg.contributes.menus["scm/sourceControl"].map((e: any) => e.command);
+  assert.deepEqual(context, ["ifsGit.closeRepository", "ifsGit.showOutput"]);
+  for (const r of [...row, ...pkg.contributes.menus["scm/sourceControl"]]) assert.equal(r.when, "scmProvider == ifsgit");
+});

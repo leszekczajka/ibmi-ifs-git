@@ -38,11 +38,12 @@ Otwarte repozytoria są zapamiętywane per system i użytkownik i otwierane auto
 - stage / unstage / discard pojedynczych plików i całych grup
 - commit (Ctrl+Enter), commit --amend, „smart commit” gdy nic nie jest staged
 - gałąź na pasku stanu: checkout (lokalne, zdalne, tagi), tworzenie gałęzi
+- menu Branch (`...` → Branch, układ jak we wbudowanym Gicie): merge (z przerwaniem), zmiana nazwy, usuwanie gałęzi lokalnych i zdalnych, publikowanie
 - fetch, pull, push, publish (push -u), sync (pull + push), stash / stash pop
 - widok **IFS Git: History**: commity bieżącej gałęzi (niewysłane oznaczone), pliki zmienione w każdym commicie i ich diffy
 - **blame**: kto ostatnio zmienił linię z kursorem, na końcu tej linii (po najechaniu szczegóły i zmiany pliku w tym commicie); **IFS Git: Toggle File Blame** (paleta poleceń albo menu kontekstowe edytora) pokazuje autora każdej linii
 - litery statusu (M, A, D, U…) w Explorerze i na zakładkach edytora
-- po checkout/pull/discard/stash otwarte, niezmodyfikowane edytory są przeładowywane
+- po checkout/pull/merge/discard/stash otwarte, niezmodyfikowane edytory są przeładowywane
 - log komend: **IFS Git: Show Git Output**
 
 ## Ustawienia

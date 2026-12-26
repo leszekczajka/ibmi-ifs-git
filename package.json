@@ -2,7 +2,7 @@
   "name": "ibmi-ifs-git",
   "displayName": "IFS Git for IBM i",
   "description": "Git Source Control for repositories cloned in the IFS on IBM i - runs git in PASE over the Code for IBM i SSH connection.",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "publisher": "leszekczajka",
   "author": {
     "name": "Leszek Czajka"
@@ -158,6 +158,31 @@
         "category": "IFS Git"
       },
       {
+        "command": "ifsGit.merge",
+        "title": "Merge...",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.mergeAbort",
+        "title": "Abort Merge",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.renameBranch",
+        "title": "Rename Branch...",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.deleteBranch",
+        "title": "Delete Branch...",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.deleteRemoteBranch",
+        "title": "Delete Remote Branch...",
+        "category": "IFS Git"
+      },
+      {
         "command": "ifsGit.fetch",
         "title": "Fetch",
         "category": "IFS Git"
@@ -174,13 +199,14 @@
       },
       {
         "command": "ifsGit.publish",
-        "title": "Publish Branch",
+        "title": "Publish Branch...",
         "category": "IFS Git"
       },
       {
         "command": "ifsGit.sync",
         "title": "Sync (Pull and Push)",
-        "category": "IFS Git"
+        "category": "IFS Git",
+        "icon": "$(sync)"
       },
       {
         "command": "ifsGit.stash",
@@ -309,62 +335,57 @@
         },
         {
           "command": "ifsGit.pull",
-          "group": "1_sync@1",
+          "group": "1_header@1",
           "when": "scmProvider == ifsgit"
         },
         {
           "command": "ifsGit.push",
-          "group": "1_sync@2",
-          "when": "scmProvider == ifsgit"
-        },
-        {
-          "command": "ifsGit.sync",
-          "group": "1_sync@3",
-          "when": "scmProvider == ifsgit"
-        },
-        {
-          "command": "ifsGit.fetch",
-          "group": "1_sync@4",
+          "group": "1_header@2",
           "when": "scmProvider == ifsgit"
         },
         {
           "command": "ifsGit.checkout",
-          "group": "2_branch@1",
+          "group": "1_header@3",
           "when": "scmProvider == ifsgit"
         },
         {
-          "command": "ifsGit.createBranch",
-          "group": "2_branch@2",
+          "command": "ifsGit.fetch",
+          "group": "1_header@4",
           "when": "scmProvider == ifsgit"
         },
         {
-          "command": "ifsGit.commitAmend",
-          "group": "3_commit@1",
+          "submenu": "ifsGit.commitMenu",
+          "group": "2_main@1",
           "when": "scmProvider == ifsgit"
         },
         {
-          "command": "ifsGit.stash",
-          "group": "4_stash@1",
+          "submenu": "ifsGit.changesMenu",
+          "group": "2_main@2",
           "when": "scmProvider == ifsgit"
         },
         {
-          "command": "ifsGit.stashIncludeUntracked",
-          "group": "4_stash@2",
+          "submenu": "ifsGit.pullPushMenu",
+          "group": "2_main@3",
           "when": "scmProvider == ifsgit"
         },
         {
-          "command": "ifsGit.stashPop",
-          "group": "4_stash@3",
+          "submenu": "ifsGit.branchMenu",
+          "group": "2_main@4",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "submenu": "ifsGit.stashMenu",
+          "group": "2_main@5",
           "when": "scmProvider == ifsgit"
         },
         {
           "command": "ifsGit.showOutput",
-          "group": "9_repo@2",
+          "group": "9_repo@1",
           "when": "scmProvider == ifsgit"
         },
         {
           "command": "ifsGit.closeRepository",
-          "group": "9_repo@3",
+          "group": "9_repo@2",
           "when": "scmProvider == ifsgit"
         }
       ],
@@ -487,6 +508,166 @@
           "when": "resourceScheme == streamfile && ifsGit.hasRepositories",
           "group": "ifsGit@1"
         }
+      ],
+      "scm/sourceControl": [
+        {
+          "command": "ifsGit.closeRepository",
+          "group": "navigation@1",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.showOutput",
+          "group": "navigation@2",
+          "when": "scmProvider == ifsgit"
+        }
+      ],
+      "ifsGit.commitMenu": [
+        {
+          "command": "ifsGit.commit",
+          "group": "1_commit@1"
+        },
+        {
+          "command": "ifsGit.commitAmend",
+          "group": "1_commit@2"
+        }
+      ],
+      "ifsGit.changesMenu": [
+        {
+          "command": "ifsGit.stageAll",
+          "group": "1_stage@1"
+        },
+        {
+          "command": "ifsGit.unstageAll",
+          "group": "1_stage@2"
+        },
+        {
+          "command": "ifsGit.discardAll",
+          "group": "2_discard@1"
+        }
+      ],
+      "ifsGit.pullPushMenu": [
+        {
+          "command": "ifsGit.sync",
+          "group": "1_sync@1"
+        },
+        {
+          "command": "ifsGit.pull",
+          "group": "2_pull@1"
+        },
+        {
+          "command": "ifsGit.push",
+          "group": "3_push@1"
+        },
+        {
+          "command": "ifsGit.fetch",
+          "group": "4_fetch@1"
+        }
+      ],
+      "ifsGit.branchMenu": [
+        {
+          "command": "ifsGit.merge",
+          "group": "1_merge@1"
+        },
+        {
+          "command": "ifsGit.mergeAbort",
+          "group": "1_merge@2"
+        },
+        {
+          "command": "ifsGit.createBranch",
+          "group": "2_branch@1"
+        },
+        {
+          "command": "ifsGit.renameBranch",
+          "group": "3_modify@1"
+        },
+        {
+          "command": "ifsGit.deleteBranch",
+          "group": "3_modify@2"
+        },
+        {
+          "command": "ifsGit.deleteRemoteBranch",
+          "group": "3_modify@3"
+        },
+        {
+          "command": "ifsGit.publish",
+          "group": "4_publish@1"
+        }
+      ],
+      "ifsGit.stashMenu": [
+        {
+          "command": "ifsGit.stash",
+          "group": "1_stash@1"
+        },
+        {
+          "command": "ifsGit.stashIncludeUntracked",
+          "group": "1_stash@2"
+        },
+        {
+          "command": "ifsGit.stashPop",
+          "group": "2_pop@1"
+        }
+      ],
+      "scm/repository": [
+        {
+          "command": "ifsGit.sync",
+          "group": "inline@1",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.pull",
+          "group": "1_header@1",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.push",
+          "group": "1_header@2",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.checkout",
+          "group": "1_header@3",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.fetch",
+          "group": "1_header@4",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "submenu": "ifsGit.commitMenu",
+          "group": "2_main@1",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "submenu": "ifsGit.changesMenu",
+          "group": "2_main@2",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "submenu": "ifsGit.pullPushMenu",
+          "group": "2_main@3",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "submenu": "ifsGit.branchMenu",
+          "group": "2_main@4",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "submenu": "ifsGit.stashMenu",
+          "group": "2_main@5",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.showOutput",
+          "group": "9_repo@1",
+          "when": "scmProvider == ifsgit"
+        },
+        {
+          "command": "ifsGit.closeRepository",
+          "group": "9_repo@2",
+          "when": "scmProvider == ifsgit"
+        }
       ]
     },
     "configuration": {
@@ -555,6 +736,28 @@
         "view": "scm",
         "contents": "Git repositories cloned in the IFS on IBM i:\n[Open IFS Git Repository](command:ifsGit.openRepository)\n[Clone IFS Git Repository](command:ifsGit.cloneRepository)\n[Initialize IFS Git Repository](command:ifsGit.initRepository)\nOr right-click a directory in the IFS Browser.",
         "when": "code-for-ibmi:connected && !ifsGit.hasRepositories"
+      }
+    ],
+    "submenus": [
+      {
+        "id": "ifsGit.commitMenu",
+        "label": "Commit"
+      },
+      {
+        "id": "ifsGit.changesMenu",
+        "label": "Changes"
+      },
+      {
+        "id": "ifsGit.pullPushMenu",
+        "label": "Pull, Push"
+      },
+      {
+        "id": "ifsGit.branchMenu",
+        "label": "Branch"
+      },
+      {
+        "id": "ifsGit.stashMenu",
+        "label": "Stash"
       }
     ]
   },

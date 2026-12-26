@@ -361,6 +361,51 @@ export class Repository implements vscode.Disposable {
     return this.run(`Creating branch ${name}`, () => this.git.createBranch(this.root, name, true));
   }
 
+  /** Files with unresolved merge conflicts. */
+  get conflictCount(): number {
+    return this.mergeGroup.resourceStates.length;
+  }
+
+  async merge(ref: string): Promise<{ conflicts: boolean }> {
+    const result = await this.run(`Merging ${ref}`, () => this.git.merge(this.root, ref), { reloadEditors: "head" });
+    // With conflicts HEAD stays put, but merged files (with conflict markers) changed on disk
+    if (result.conflicts) await reloadOpenEditors(this.root, this.localChangePaths()).catch(() => undefined);
+    return result;
+  }
+
+  mergeInProgress(): Promise<boolean> {
+    return this.git.mergeInProgress(this.root);
+  }
+
+  mergeAbort() {
+    return this.run("Aborting merge", () => this.git.mergeAbort(this.root), { reloadEditors: "changes-before" });
+  }
+
+  upstreamOf(branch: string) {
+    return this.git.upstreamOf(this.root, branch);
+  }
+
+  remotes(): Promise<string[]> {
+    return this.git.remotes(this.root);
+  }
+
+  renameBranch(from: string, to: string) {
+    return this.run(`Renaming branch ${from} to ${to}`, () => this.git.renameBranch(this.root, from, to));
+  }
+
+  deleteBranch(name: string, force: boolean) {
+    return this.run(`Deleting branch ${name}`, () => this.git.deleteBranch(this.root, name, force));
+  }
+
+  deleteRemoteBranch(remote: string, branch: string) {
+    return this.run(`Deleting ${remote}/${branch}`, () => this.remote(c => this.git.deleteRemoteBranch(this.root, remote, branch, c)));
+  }
+
+  /** Push a local branch to `remote` under the same name and make it track it. */
+  pushBranch(remote: string, branch: string) {
+    return this.run(`Pushing ${branch} to ${remote}`, () => this.remote(c => this.git.push(this.root, { remote, branch }, c)));
+  }
+
   private remote<T>(op: (creds?: Credentials) => Promise<T>): Promise<T> {
     return this.credentials.withCredentials(this.root, op);
   }

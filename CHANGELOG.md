@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+- A leftover `.git/config.lock` is now also recognized when git (as in PASE) reports only "could not lock config file .git/config": IFS Git offers to delete it, after checking that it really exists
+- Branch commands: **Merge...** (conflicts go to Merge Changes, with an **Abort Merge** button), **Abort Merge**, **Rename Branch...**, **Delete Branch...** (asks before force-deleting an unmerged branch) and **Delete Remote Branch...**. Renaming or deleting a branch that is on the server asks whether to do the same there
+- The repository's `...` menu has the same layout as VS Code's own Git: Pull, Push, Checkout to..., Fetch, then **Commit**, **Changes**, **Pull, Push**, **Branch** and **Stash** submenus
+- IFS repositories in the Source Control **Repositories** list have the same `...` menu and a Sync button; right-clicking them offers Close Repository and Show Git Output
+
 ## 0.7.0
 
 - **Clone Git Repository...**: clones a repository straight into the IFS (`git clone` runs in PASE) and opens it. From the Command Palette or the Source Control view's welcome buttons, paste the URL (taken from the clipboard when it holds one) and choose the IFS folder; from an IFS Browser folder's menu, the repository is cloned into that folder. Credentials are asked for and remembered as for pull/push. Azure DevOps' "Clone in VS Code" button always clones locally (it is handled by VS Code's own Git), so copy the HTTPS URL from its Clone dialog instead

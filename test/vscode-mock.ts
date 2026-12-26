@@ -56,6 +56,7 @@ export const recorded = {
   quickPickAnswers: [] as ((items: any[]) => any)[],
   inputBoxAnswers: [] as (string | undefined)[],
   warningAnswers: [] as (string | undefined)[],
+  infoAnswers: [] as (string | undefined)[],
   errorAnswers: [] as (string | undefined)[],
   config: {} as Record<string, any>,
   contentProviders: new Map<string, any>(),
@@ -107,6 +108,7 @@ export const commands = {
 const msg = (level: string) => async (text: string, ...rest: any[]) => {
   recorded.messages.push({ level, text });
   if (level === "warning" && rest.length > 0) return recorded.warningAnswers.shift();
+  if (level === "info" && rest.length > 0) return recorded.infoAnswers.shift();
   if (level === "error" && rest.length > 0) return recorded.errorAnswers.shift();
   return undefined;
 };

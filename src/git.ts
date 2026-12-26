@@ -21,12 +21,20 @@ export class GitError extends Error {
   get staleLockFile(): string | undefined {
     const text = this.result.stderr;
     const m = /Unable to create '([^']+\.lock)': File exists/.exec(text)
-      ?? /could not lock config file (.+?): File exists/.exec(text);
+      ?? /could not lock config file (.+?): File exists/.exec(text)
+      // Some git versions (e.g. in PASE) leave out the reason; whether the lock file really
+      // exists is checked before offering to delete it (see lockFileExists).
+      ?? /could not lock config file (\S+?\.git\/config|\.git\/config)\s*$/m.exec(text);
     if (!m) return undefined;
     let file = m[1].trim();
     if (!file.endsWith(".lock")) file += ".lock";
     if (!file.startsWith("/")) file = (this.cwd.replace(/\/+$/, "") + "/" + file).replace(/\/\.\//g, "/");
     return file;
+  }
+
+  /** `git branch -d` refused a branch whose commits are not merged anywhere. */
+  get isNotFullyMerged(): boolean {
+    return /not fully merged/i.test(this.result.stderr);
   }
 
   /** True when git failed because it had no (valid) credentials for the remote. */
@@ -271,6 +279,47 @@ export class Git {
     else await this.exec(root, `branch ${shellQuote(name)}`);
   }
 
+  /**
+   * Merge `ref` into the current branch without opening an editor for the message.
+   * Conflicts are not an error: the merge stays in progress (see {@link mergeInProgress}).
+   */
+  async merge(root: string, ref: string): Promise<{ conflicts: boolean }> {
+    const result = await this.exec(root, `merge --no-edit ${shellQuote(ref)}`, { allowFailure: true });
+    if (result.code === 0) return { conflicts: false };
+    if (await this.mergeInProgress(root)) return { conflicts: true };
+    throw new GitError(`git merge --no-edit ${ref}`, result, root);
+  }
+
+  async mergeInProgress(root: string): Promise<boolean> {
+    const result = await this.exec(root, "rev-parse -q --verify MERGE_HEAD", { allowFailure: true });
+    return result.code === 0;
+  }
+
+  async mergeAbort(root: string): Promise<void> {
+    await this.exec(root, "merge --abort");
+  }
+
+  async renameBranch(root: string, from: string, to: string): Promise<void> {
+    await this.exec(root, `branch -m ${shellQuote(from)} ${shellQuote(to)}`);
+  }
+
+  /** `git branch -d` (refuses an unmerged branch, see GitError.isNotFullyMerged) or `-D` with force. */
+  async deleteBranch(root: string, name: string, force: boolean): Promise<void> {
+    await this.exec(root, `branch ${force ? "-D" : "-d"} ${shellQuote(name)}`);
+  }
+
+  async deleteRemoteBranch(root: string, remote: string, branch: string, credentials?: Credentials): Promise<void> {
+    await this.exec(root, `push ${shellQuote(remote)} --delete ${shellQuote(branch)}`, { credentials });
+  }
+
+  /** The remote branch a local branch tracks ("origin" + "feature"), if it has one. */
+  async upstreamOf(root: string, branch: string): Promise<{ remote: string; branch: string } | undefined> {
+    const remote = (await this.exec(root, `config --get ${shellQuote(`branch.${branch}.remote`)}`, { allowFailure: true })).stdout.trim();
+    const merge = (await this.exec(root, `config --get ${shellQuote(`branch.${branch}.merge`)}`, { allowFailure: true })).stdout.trim();
+    if (!remote || remote === "." || !merge.startsWith("refs/heads/")) return undefined;
+    return { remote, branch: merge.substring("refs/heads/".length) };
+  }
+
   /** `git clone <url> <name>` run in `parent`; the repository ends up in parent/name. */
   async clone(parent: string, url: string, name: string, credentials?: Credentials): Promise<void> {
     await this.exec(parent, `clone -- ${shellQuote(url)} ${shellQuote(name)}`, { credentials });
@@ -300,6 +349,11 @@ export class Git {
    * Delete a stale git lock file. Only files ending in ".lock" inside the repository's
    * .git directory are accepted.
    */
+  async lockFileExists(root: string, file: string): Promise<boolean> {
+    const result = await this.runner.run({ command: `test -e ${shellQuote(file)}`, cwd: root });
+    return result.code === 0;
+  }
+
   async removeLockFile(root: string, file: string): Promise<void> {
     const gitDir = root.replace(/\/+$/, "") + "/.git/";
     if (!file.endsWith(".lock") || !file.startsWith(gitDir) || file.includes("/../")) {
