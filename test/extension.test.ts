@@ -832,3 +832,102 @@ test("menus: IFS Git title and Repositories row menus use the built-in Git layou
   assert.deepEqual(context, ["ifsGit.closeRepository", "ifsGit.showOutput"]);
   for (const r of [...row, ...pkg.contributes.menus["scm/sourceControl"]]) assert.equal(r.when, "scmProvider == ifsgit");
 });
+
+test("conflict markers: parse, resolve and detect", async () => {
+  const { parseConflicts, resolvedLines, hasConflictMarkers } = await import("../src/conflicts");
+  const text = ["a", "<<<<<<< HEAD", "ours", "=======", "theirs 1", "theirs 2", ">>>>>>> topic", "b",
+    "<<<<<<< HEAD", "o2", "||||||| base", "b2", "=======", "t2", ">>>>>>> topic", ""].join("\n");
+  const cs = parseConflicts(text);
+  assert.deepEqual(cs.map(c => [c.start, c.base, c.separator, c.end, c.currentLabel, c.incomingLabel]),
+    [[1, undefined, 3, 6, "HEAD", "topic"], [8, 10, 12, 14, "HEAD", "topic"]]);
+  const lines = text.split("\n");
+  assert.deepEqual(resolvedLines(lines, cs[0], "current"), ["ours"]);
+  assert.deepEqual(resolvedLines(lines, cs[0], "incoming"), ["theirs 1", "theirs 2"]);
+  assert.deepEqual(resolvedLines(lines, cs[0], "both"), ["ours", "theirs 1", "theirs 2"]);
+  assert.deepEqual(resolvedLines(lines, cs[1], "current"), ["o2"]); // diff3 base left out
+  assert.equal(hasConflictMarkers("x\n=======\ny"), false);
+  assert.equal(hasConflictMarkers(text.replace(/\r?\n/g, "\r\n")), true);
+});
+
+test("merge conflicts in IFS files: Accept buttons, merge editor and staging check", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ifsgit-conflict-"));
+  const sh = (c: string) => execSync(c, { cwd: dir, shell: "/bin/sh" }).toString().trim();
+  sh("git init -q -b main && git config user.email t@t && git config user.name T && printf 'one\\nbase\\nthree\\n' > f.txt && git add . && git commit -qm base");
+  sh("git checkout -qb topic && printf 'one\\ntheirs\\nthree\\n' > f.txt && git commit -qam theirs && git checkout -q main && printf 'one\\nours\\nthree\\n' > f.txt && git commit -qam ours");
+  sh("git merge topic >/dev/null 2>&1 || true");
+  rec.inputBoxAnswers.push(dir);
+  await run("ifsGit.openRepository");
+  const sc = rec.sourceControls[rec.sourceControls.length - 1];
+  await run("ifsGit.refresh", sc);
+  const mergeGroup = sc.groups.find((g: any) => g.id === "merge");
+  assert.equal(mergeGroup.resourceStates.length, 1);
+  const resource = mergeGroup.resourceStates[0];
+
+  const path = join(dir, "f.txt");
+  const doc: any = {
+    uri: vscode.Uri.from({ scheme: "streamfile", path, query: "readonly=false" }), eol: 1,
+    text: readFileSync(path, "utf8"), getText() { return this.text; },
+  };
+  rec.documents.set(path.toLowerCase(), doc);
+
+  // Accept buttons above the conflict (IFS files only)
+  const provider = rec.codeLensProviders.find((c: any) => c.selector.scheme === "streamfile")!.p;
+  const lenses = provider.provideCodeLenses(doc);
+  assert.deepEqual(lenses.map((l: any) => l.command.title),
+    ["Accept Current Change", "Accept Incoming Change", "Accept Both Changes", "Open in Merge Editor"]);
+  assert.deepEqual(provider.provideCodeLenses({ ...doc, uri: vscode.Uri.from({ scheme: "streamfile", path: "/elsewhere/x.txt" }) }), []);
+
+  // Staging with markers asks first; "no" stages nothing
+  rec.warningAnswers.push(undefined);
+  await run("ifsGit.stage", resource);
+  assert.match(sh("git status --porcelain"), /^UU f\.txt/m);
+
+  // Merge editor: base / current / incoming from the index stages, output = the IFS file
+  await run("ifsGit.openMergeEditor", resource);
+  const opened = rec.executed.filter((e: any) => e.id === "_open.mergeEditor").at(-1)!.args[0];
+  const content = rec.contentProviders.get("ifsgit");
+  assert.equal(await content.provideTextDocumentContent(opened.base), "one\nbase\nthree\n");
+  assert.equal(await content.provideTextDocumentContent(opened.input2.uri), "one\nours\nthree\n");
+  assert.equal(opened.input2.title, "Current");
+  assert.equal(await content.provideTextDocumentContent(opened.input1.uri), "one\ntheirs\nthree\n");
+  assert.equal(opened.input1.title, "Incoming");
+  assert.match(opened.input1.description, /^\$\(git-commit\) [0-9a-f]{7}/);
+  assert.match(opened.input1.detail ?? "", /topic/);
+  assert.equal(opened.output.scheme, "streamfile");
+  assert.equal(opened.output.path, path);
+
+  // Accept Incoming replaces the block; then staging needs no confirmation
+  const incoming = lenses.find((l: any) => l.command.title === "Accept Incoming Change");
+  await run(incoming.command.command, ...incoming.command.arguments);
+  assert.equal(doc.text, "one\ntheirs\nthree\n");
+  writeFileSync(path, doc.text); // the editor saves the file
+  await run("ifsGit.stage", resource);
+  assert.doesNotMatch(sh("git status --porcelain"), /^UU/m);
+});
+
+test("decorations: a very large change (e.g. node_modules ignored) refreshes all decorations", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ifsgit-bulk-"));
+  execSync("git init -q -b main && mkdir node_modules && cd node_modules && for i in $(seq 1 600); do echo x > f$i.js; done", { cwd: dir, shell: "/bin/bash" });
+  rec.inputBoxAnswers.push(dir);
+  await run("ifsGit.openRepository");
+  const sc = rec.sourceControls[rec.sourceControls.length - 1];
+  const provider = rec.decorationProviders[0];
+  const file = vscode.Uri.from({ scheme: "streamfile", path: join(dir, "node_modules", "f1.js") });
+  assert.ok(provider.provideFileDecoration(file));
+
+  const events: any[] = [];
+  const sub = provider.onDidChangeFileDecorations((e: any) => events.push(e));
+  writeFileSync(join(dir, ".gitignore"), "node_modules\n");
+  await run("ifsGit.refresh", sc);
+  sub.dispose();
+  assert.ok(events.includes(undefined), `events: ${events.map(e => (Array.isArray(e) ? e.length : String(e))).join(",")}`);
+  assert.equal(provider.provideFileDecoration(file), undefined);
+
+  // Small changes still name the files
+  events.length = 0;
+  const sub2 = provider.onDidChangeFileDecorations((e: any) => events.push(e));
+  writeFileSync(join(dir, "one.txt"), "1\n");
+  await run("ifsGit.refresh", sc);
+  sub2.dispose();
+  assert.ok(events.some(e => Array.isArray(e) && e.some((u: any) => u.path.endsWith("/one.txt"))));
+});

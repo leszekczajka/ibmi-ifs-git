@@ -38,6 +38,7 @@ Otwarte repozytoria są zapamiętywane per system i użytkownik i otwierane auto
 - stage / unstage / discard pojedynczych plików i całych grup
 - commit (Ctrl+Enter), commit --amend, „smart commit” gdy nic nie jest staged
 - gałąź na pasku stanu: checkout (lokalne, zdalne, tagi), tworzenie gałęzi
+- konflikty scalania: **Accept Current / Incoming / Both Changes** nad każdym konfliktem w plikach z IFS (przyciski VS Code działają tylko dla plików lokalnych), **Open in Merge Editor** dla edytora scalania 3-way (`ifsGit.mergeEditor` otwiera go po kliknięciu) i ostrzeżenie przed stage pliku, który wciąż ma znaczniki konfliktu. Edytor scalania nie ma dla plików z IFS przycisku **Complete Merge** (VS Code pokazuje go tylko dla wbudowanego Gita): gdy nie zostaną żadne konflikty, zapisz wynik (Ctrl+S), zamknij edytor i zrób Stage pliku
 - menu Branch (`...` → Branch, układ jak we wbudowanym Gicie): merge (z przerwaniem), zmiana nazwy, usuwanie gałęzi lokalnych i zdalnych, publikowanie
 - fetch, pull, push, publish (push -u), sync (pull + push), stash / stash pop
 - widok **IFS Git: History**: commity bieżącej gałęzi (niewysłane oznaczone), pliki zmienione w każdym commicie i ich diffy
@@ -57,6 +58,7 @@ Otwarte repozytoria są zapamiętywane per system i użytkownik i otwierane auto
 | `ifsGit.enableSmartCommit` | `false` | commit wszystkich zmian bez pytania, gdy nic nie jest staged |
 | `ifsGit.reloadOpenEditors` | `true` | przeładowanie otwartych edytorów po operacjach zmieniających pliki |
 | `ifsGit.rememberCredentials` | `true` | zapamiętywanie danych logowania w magazynie haseł VS Code |
+| `ifsGit.mergeEditor` | `false` | otwieranie plików z konfliktem z Merge Changes w edytorze scalania 3-way |
 | `ifsGit.blame.currentLine` | `true` | autor, data i opis commita linii z kursorem, na jej końcu |
 
 ## Uwierzytelnianie do zdalnego repozytorium
@@ -82,7 +84,7 @@ VS Code pyta o użytkownika i hasło lub PAT, a potem ponawia operację.
 
 - zmiany zrobione poza VS Code (np. `git pull` w terminalu PASE) widać po odświeżeniu: przycisk Refresh,
   zapis pliku, powrót do okna VS Code albo `ifsGit.autoRefreshInterval`
-- brak: rozwiązywania konfliktów w edytorze 3-way, wyboru stasha
+- brak: wyboru stasha
 - panel Graph VS Code nie pokazuje repozytoriów IFS (wymaga eksperymentalnego API), zamiast niego jest widok IFS Git: History
 - pliki muszą być w UTF-8 (typowe dla projektów Node.js); diff plików w EBCDIC nie jest obsługiwany
 - każde polecenie to komenda przez SSH, więc operacje są wolniejsze niż na lokalnym repozytorium

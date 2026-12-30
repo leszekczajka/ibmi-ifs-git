@@ -2,7 +2,7 @@
   "name": "ibmi-ifs-git",
   "displayName": "IFS Git for IBM i",
   "description": "Git Source Control for repositories cloned in the IFS on IBM i - runs git in PASE over the Code for IBM i SSH connection.",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "publisher": "leszekczajka",
   "author": {
     "name": "Leszek Czajka"
@@ -98,6 +98,17 @@
       {
         "command": "ifsGit.openHeadFile",
         "title": "Open File (HEAD)",
+        "category": "IFS Git"
+      },
+      {
+        "command": "ifsGit.openMergeEditor",
+        "title": "Open in Merge Editor",
+        "category": "IFS Git",
+        "icon": "$(git-merge)"
+      },
+      {
+        "command": "ifsGit.conflict.accept",
+        "title": "Accept Conflict Change",
         "category": "IFS Git"
       },
       {
@@ -320,6 +331,14 @@
         {
           "command": "ifsGit.blame.toggleFile",
           "when": "resourceScheme == streamfile && ifsGit.hasRepositories"
+        },
+        {
+          "command": "ifsGit.conflict.accept",
+          "when": "false"
+        },
+        {
+          "command": "ifsGit.openMergeEditor",
+          "when": "resourceScheme == streamfile && ifsGit.hasRepositories"
         }
       ],
       "scm/title": [
@@ -428,6 +447,11 @@
           "when": "scmProvider == ifsgit && scmResourceState != D"
         },
         {
+          "command": "ifsGit.openMergeEditor",
+          "group": "inline@1",
+          "when": "scmProvider == ifsgit && scmResourceGroup == merge"
+        },
+        {
           "command": "ifsGit.discard",
           "group": "inline@2",
           "when": "scmProvider == ifsgit && scmResourceGroup =~ /^(workingTree|untracked)$/"
@@ -466,6 +490,11 @@
           "command": "ifsGit.discard",
           "group": "1_modification@2",
           "when": "scmProvider == ifsgit && scmResourceGroup =~ /^(workingTree|untracked)$/"
+        },
+        {
+          "command": "ifsGit.openMergeEditor",
+          "group": "navigation@3",
+          "when": "scmProvider == ifsgit && scmResourceGroup == merge"
         }
       ],
       "view/item/context": [
@@ -718,6 +747,11 @@
           "type": "boolean",
           "default": true,
           "description": "Show who last changed the line with the cursor (author, date and commit message) at the end of that line in files from IFS repositories. Hover over it for details and a link to the commit's changes."
+        },
+        "ifsGit.mergeEditor": {
+          "type": "boolean",
+          "default": false,
+          "description": "Open files with merge conflicts in VS Code's 3-way merge editor when clicked in Merge Changes (otherwise in the normal editor, with Accept Current / Incoming / Both above each conflict)."
         }
       }
     },

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0
+
+- Folder colours no longer stay behind after a very large change, e.g. `node_modules` added to `.gitignore` in a repository where its thousands of files were untracked: above 500 changed files, all IFS Git decorations are refreshed at once
+- Merge conflicts in IFS files: **Accept Current Change**, **Accept Incoming Change**, **Accept Both Changes** and **Open in Merge Editor** above each conflict (VS Code's own Merge Conflict extension colours the blocks in IFS files too, but shows these buttons only for local files)
+- **Open in Merge Editor** (inline button on files in Merge Changes, also from the Command Palette): VS Code's 3-way merge editor with the base, Current (HEAD) and Incoming (MERGE_HEAD) versions; the result is written to the IFS file; finish with Ctrl+S and Stage (there is no Complete Merge button for IFS files). Setting `ifsGit.mergeEditor` opens it when a conflicted file is clicked
+- Staging a file that still contains conflict markers asks first
+
 ## 0.8.0
 
 - A leftover `.git/config.lock` is now also recognized when git (as in PASE) reports only "could not lock config file .git/config": IFS Git offers to delete it, after checking that it really exists

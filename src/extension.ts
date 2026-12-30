@@ -7,6 +7,7 @@ import { CredentialManager } from "./credentials";
 import { HistoryView } from "./history";
 import { BlameController } from "./blame";
 import { pickDirectory } from "./pickDirectory";
+import { ConflictController, hasConflictMarkers } from "./conflicts";
 import { editorUriFor, errorText, letterDecoration, Repository, Resource, streamfileUri, streamfileUriVariants } from "./repository";
 import { GroupId } from "./status";
 
@@ -25,8 +26,11 @@ export async function activate(context: vscode.ExtensionContext) {
     return;
   }
 
-  manager = new RepositoryManager(context, c4i, output);
-  context.subscriptions.push(manager, new HistoryView(manager), new BlameController(manager));
+  const mgr = new RepositoryManager(context, c4i, output);
+  manager = mgr;
+  const conflicts = new ConflictController(path => !!mgr.findByPath(path));
+  context.subscriptions.push(mgr, new HistoryView(mgr), new BlameController(mgr), conflicts,
+    mgr.onDidChangeRepositoryStatus(() => conflicts.refresh()));
   registerCommands(context, manager, output);
 
   c4i.onEvent(context, "connected", "IFS Git: open repositories", () => {
@@ -55,7 +59,7 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
   private readonly reportedOnce = new Set<string>();
   /** lower-cased path -> decoration (IFS paths are case-insensitive) */
   private decorated = new Map<string, { path: string; decoration: vscode.FileDecoration }>();
-  private readonly decorationEmitter = new vscode.EventEmitter<vscode.Uri[]>();
+  private readonly decorationEmitter = new vscode.EventEmitter<vscode.Uri[] | undefined>();
   readonly onDidChangeFileDecorations = this.decorationEmitter.event;
   private autoRefreshTimer: NodeJS.Timeout | undefined;
   private readonly statusItems: vscode.StatusBarItem[];
@@ -346,7 +350,14 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
     }
     const changed = new Set<string>([...this.decorated.values(), ...next.values()].map(e => e.path));
     this.decorated = next;
-    if (changed.size > 0) this.decorationEmitter.fire([...changed].flatMap(streamfileUriVariants));
+    if (changed.size > BULK_DECORATION_CHANGE) {
+      // E.g. thousands of untracked files under node_modules disappearing after a .gitignore change:
+      // VS Code can keep stale (propagated) decorations from such a large list, so ask it to
+      // re-read all IFS Git decorations instead.
+      this.decorationEmitter.fire(undefined);
+    } else if (changed.size > 0) {
+      this.decorationEmitter.fire([...changed].flatMap(streamfileUriVariants));
+    }
   }
 
   dispose() {
@@ -356,6 +367,9 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
     this.disposables.forEach(d => d.dispose());
   }
 }
+
+/** Above this many changed files, decorations are refreshed as a whole. */
+export const BULK_DECORATION_CHANGE = 500;
 
 // ---- commands ---------------------------------------------------------------
 
@@ -621,7 +635,44 @@ function registerCommands(context: vscode.ExtensionContext, mgr: RepositoryManag
           toGitUri(repo.root, rel, ""), fileUri, `${name} (Working Tree)`);
       }
       default:
+        if (resource.group === "merge" && vscode.workspace.getConfiguration("ifsGit").get<boolean>("mergeEditor", false)) {
+          return vscode.commands.executeCommand("ifsGit.openMergeEditor", resource);
+        }
         return vscode.commands.executeCommand("vscode.open", fileUri);
+    }
+  });
+
+  reg("ifsGit.openMergeEditor", async (arg?: unknown) => {
+    const path = arg instanceof Resource ? arg.resourceUri.path
+      : arg instanceof vscode.Uri ? arg.path
+      : vscode.window.activeTextEditor?.document.uri.scheme === "streamfile" ? vscode.window.activeTextEditor.document.uri.path : undefined;
+    const repo = path ? mgr.findByPath(path) : undefined;
+    if (!path || !repo) {
+      vscode.window.showInformationMessage("IFS Git: open a file with merge conflicts from an IFS repository first.");
+      return;
+    }
+    const rel = repo.relativePath(path);
+    const [head, incoming] = await Promise.all([
+      mgr.gitClient.commitSummary(repo.root, "HEAD"),
+      mgr.gitClient.commitSummary(repo.root, "MERGE_HEAD"),
+    ]);
+    const input = (stage: string, title: string, commit?: { hash: string; refs: string }) => ({
+      uri: toGitUri(repo.root, rel, stage, title),
+      title,
+      description: commit ? `$(git-commit) ${commit.hash}` : undefined,
+      detail: commit?.refs.replace(/^HEAD -> /, "") || undefined,
+    });
+    try {
+      // VS Code's 3-way merge editor, opened the way its own Git extension does (internal command)
+      await vscode.commands.executeCommand("_open.mergeEditor", {
+        base: toGitUri(repo.root, rel, ":1", "Base"),
+        input1: input(":3", "Incoming", incoming),
+        input2: input(":2", "Current", head),
+        output: editorUriFor(path),
+      });
+    } catch (e) {
+      vscode.window.showErrorMessage("IFS Git: this VS Code cannot open the merge editor for IFS files. " +
+        `Use Accept Current / Incoming / Both above each conflict instead. (${errorText(e)})`);
     }
   });
 
@@ -638,8 +689,23 @@ function registerCommands(context: vscode.ExtensionContext, mgr: RepositoryManag
   });
 
   // -- staging
+  /** Ask before staging conflicted files whose text still has conflict markers, like VS Code's Git. */
+  const confirmResolved = async (resources: Resource[]): Promise<boolean> => {
+    const unresolved: string[] = [];
+    for (const r of resources.filter(r => r.group === "merge")) {
+      const doc = await Promise.resolve(vscode.workspace.openTextDocument(editorUriFor(r.resourceUri.path))).catch(() => undefined);
+      if (doc && hasConflictMarkers(doc.getText())) unresolved.push(r.relPath);
+    }
+    if (unresolved.length === 0) return true;
+    const what = unresolved.length === 1 ? `'${unresolved[0]}' still contains` : `${unresolved.length} files still contain`;
+    const answer = await vscode.window.showWarningMessage(`${what} conflict markers. Stage anyway?`, { modal: true }, "Stage");
+    return answer === "Stage";
+  };
+
   reg("ifsGit.stage", async (...args: unknown[]) => {
-    for (const [repo, list] of byRepo(resourcesFrom(args))) await repo.stage(list);
+    for (const [repo, list] of byRepo(resourcesFrom(args))) {
+      if (await confirmResolved(list)) await repo.stage(list);
+    }
   });
   reg("ifsGit.stageAll", async (group?: unknown) => {
     const repo = await pickRepo(group);
@@ -647,7 +713,7 @@ function registerCommands(context: vscode.ExtensionContext, mgr: RepositoryManag
     const id = repo.groupIdOf(group);
     const resources = id ? repo.groupResources(id)
       : [...repo.groupResources("workingTree"), ...repo.groupResources("untracked"), ...repo.groupResources("merge")];
-    await repo.stage(resources);
+    if (await confirmResolved(resources)) await repo.stage(resources);
   });
   reg("ifsGit.unstage", async (...args: unknown[]) => {
     for (const [repo, list] of byRepo(resourcesFrom(args))) await repo.unstage(list);

@@ -6,16 +6,16 @@ export const GIT_SCHEME = "ifsgit";
 
 interface GitUriParams {
   root: string;
-  /** "HEAD" or "" (index) */
+  /** "HEAD", a commit, "" (index) or ":1"/":2"/":3" (merge stages: base, ours, theirs) */
   ref: string;
   /** Path relative to root */
   rel: string;
 }
 
 /** Build a read-only URI showing `rel` at `ref` (HEAD or "" for the index). */
-export function toGitUri(root: string, rel: string, ref: string): vscode.Uri {
+export function toGitUri(root: string, rel: string, ref: string, label?: string): vscode.Uri {
   const params: GitUriParams = { root, ref, rel };
-  const label = ref === "" ? "Index" : ref;
+  label ??= ref === "" ? "Index" : ref;
   // The path part is what VS Code shows in the tab title; keep the file name for language detection.
   return vscode.Uri.from({
     scheme: GIT_SCHEME,

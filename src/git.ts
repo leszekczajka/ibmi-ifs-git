@@ -204,6 +204,14 @@ export class Git {
    * Content of a file at a given ref. `ref` = "HEAD" or "" for the index.
    * Returns undefined if the file does not exist in that ref.
    */
+  /** Short hash and ref names of a commit ("HEAD", "MERGE_HEAD", ...), if it exists. */
+  async commitSummary(root: string, ref: string): Promise<{ hash: string; refs: string } | undefined> {
+    const result = await this.exec(root, `log -1 --format=%h%x1f%D ${shellQuote(ref)} --`, { allowFailure: true });
+    if (result.code !== 0 || !result.stdout.trim()) return undefined;
+    const [hash, refs = ""] = result.stdout.trim().split("\x1f");
+    return { hash, refs };
+  }
+
   async show(root: string, ref: string, path: string): Promise<string | undefined> {
     const spec = `${ref}:${path}`;
     const result = await this.exec(root, `show ${shellQuote(spec)}`, { allowFailure: true });

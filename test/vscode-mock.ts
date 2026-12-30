@@ -27,6 +27,15 @@ export class Uri {
 }
 
 export class ThemeColor { constructor(readonly id: string) {} }
+export class CodeLens { constructor(readonly range: any, readonly command?: any) {} }
+export enum EndOfLine { LF = 1, CRLF = 2 }
+export class WorkspaceEdit {
+  readonly replaces: { uri: any; range: any; text: string }[] = [];
+  replace(uri: any, range: any, text: string) { this.replaces.push({ uri, range, text }); }
+}
+export const languages = {
+  registerCodeLensProvider(selector: any, p: any) { recorded.codeLensProviders.push({ selector, p }); return { dispose() {} }; },
+};
 export class FileDecoration { constructor(readonly badge?: string, readonly tooltip?: string, readonly color?: ThemeColor) {} }
 export class TabInputText { constructor(readonly uri: Uri) {} }
 export enum ProgressLocation { SourceControl = 1, Window = 10, Notification = 15 }
@@ -57,6 +66,10 @@ export const recorded = {
   inputBoxAnswers: [] as (string | undefined)[],
   warningAnswers: [] as (string | undefined)[],
   infoAnswers: [] as (string | undefined)[],
+  codeLensProviders: [] as { selector: any; p: any }[],
+  /** Documents served by workspace.openTextDocument, by URI path (lower case) */
+  documents: new Map<string, any>(),
+  edits: [] as any[],
   errorAnswers: [] as (string | undefined)[],
   config: {} as Record<string, any>,
   contentProviders: new Map<string, any>(),
@@ -114,6 +127,8 @@ const msg = (level: string) => async (text: string, ...rest: any[]) => {
 };
 
 export const window = {
+  visibleTextEditors: [] as any[],
+  onDidChangeVisibleTextEditors(_l: any) { return { dispose() {} }; },
   createOutputChannel(_name: string) {
     const lines: string[] = [];
     return { lines, appendLine: (l: string) => lines.push(l), show() {}, dispose() {} };
@@ -167,6 +182,23 @@ export const window = {
 export const workspace = {
   workspaceFolders: undefined as any,
   textDocuments: [] as any[],
+  async openTextDocument(uri: any) {
+    const doc = recorded.documents.get(String(uri.path).toLowerCase());
+    if (!doc) throw new Error(`no document ${uri.path}`);
+    return doc;
+  },
+  async applyEdit(edit: any) {
+    recorded.edits.push(edit);
+    for (const r of edit.replaces) {
+      const doc = recorded.documents.get(String(r.uri.path).toLowerCase());
+      if (!doc) continue;
+      const lines: string[] = doc.text.split("\n");
+      const before = lines.slice(0, r.range.start.line).join("\n");
+      const after = lines.slice(r.range.end.line).join("\n");
+      doc.text = (before ? before + "\n" : "") + r.text + after;
+    }
+    return true;
+  },
   getConfiguration(section: string) {
     return {
       get<T>(key: string, def?: T): T {
