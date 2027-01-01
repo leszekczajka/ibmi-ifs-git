@@ -69,7 +69,8 @@ export class CodeForIBMi {
   }
 
   get isConnected(): boolean {
-    return this.connection !== undefined;
+    const connection = this.connection;
+    return connection !== undefined && !connectionLost(connection);
   }
 
   /** Stable key identifying the current system and user ("host|user"). */
@@ -108,6 +109,9 @@ class C4iRunner implements Runner {
     const connection = this.getConnection();
     if (!connection) {
       throw new Error("Not connected to IBM i (Code for IBM i).");
+    }
+    if (connectionLost(connection)) {
+      throw new ConnectionLostError();
     }
 
     // Collect raw buffers ourselves: the default result is trimmed and decoded per chunk,
@@ -152,5 +156,16 @@ class C4iRunner implements Runner {
     const stdout = out.length > 0 ? Buffer.concat(out).toString("utf8") : (result.stdout ?? "");
     const stderr = err.length > 0 ? Buffer.concat(err).toString("utf8") : (result.stderr ?? "");
     return { code: result.code ?? 0, stdout, stderr, durationMs: Date.now() - start };
+  }
+}
+
+/** Code for IBM i still reports a connection, but its SSH client is gone (connection dropped). */
+function connectionLost(connection: any): boolean {
+  return "client" in connection && !connection.client;
+}
+
+export class ConnectionLostError extends Error {
+  constructor() {
+    super("The connection to IBM i was lost. Reconnect with Code for IBM i.");
   }
 }

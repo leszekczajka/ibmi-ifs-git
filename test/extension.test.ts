@@ -9,7 +9,7 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as vscode from "vscode";
-import { activate } from "../src/extension";
+import { activate, managerForTests } from "../src/extension";
 
 const mock = vscode as any;
 const rec = mock.recorded;
@@ -930,4 +930,102 @@ test("decorations: a very large change (e.g. node_modules ignored) refreshes all
   await run("ifsGit.refresh", sc);
   sub2.dispose();
   assert.ok(events.some(e => Array.isArray(e) && e.some((u: any) => u.path.endsWith("/one.txt"))));
+});
+
+test("auto fetch: asks once, fetches in the background, waits for focus, stops on auth errors", async () => {
+  const base = mkdtempSync(join(tmpdir(), "ifsgit-autofetch-"));
+  const sh = (c: string, cwd = base) => execSync(c, { cwd, shell: "/bin/sh" }).toString().trim();
+  sh("git init -q --bare -b main origin.git && git clone -q origin.git work 2>/dev/null && git clone -q origin.git other 2>/dev/null");
+  for (const d of ["work", "other"]) sh("git config user.email t@t && git config user.name T", join(base, d));
+  sh("echo 1 > a.txt && git add . && git commit -qm one && git push -q origin main", join(base, "work"));
+  const work = join(base, "work");
+  const mgr: any = managerForTests()!;
+
+  // The one-time question (only for repositories that track a remote branch)
+  mgr.autoFetchAsked = false;
+  delete rec.config["ifsGit.autofetch"];
+  rec.infoAnswers.push("Yes");
+  rec.inputBoxAnswers.push(work);
+  await run("ifsGit.openRepository");
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(rec.config["ifsGit.autofetch"], true);
+  const repo = mgr.findByPath(work);
+
+  // A new commit on the server shows up as "behind" after a background fetch
+  sh("git pull -q && echo 2 > b.txt && git add . && git commit -qm two && git push -q origin main", join(base, "other"));
+  await mgr.autoFetchAll();
+  assert.equal(repo.status.branch.behind, 1);
+
+  // Window not focused: nothing runs until it is focused again
+  sh("echo 3 > c.txt && git add . && git commit -qm three && git push -q origin main", join(base, "other"));
+  (vscode.window as any).state.focused = false;
+  await mgr.autoFetchAll();
+  assert.equal(repo.status.branch.behind, 1);
+  assert.equal(mgr.autoFetchPending, true);
+  (vscode.window as any).state.focused = true;
+  await mgr.autoFetchAll();
+  assert.equal(repo.status.branch.behind, 2);
+
+  // Setting off: no fetch
+  rec.config["ifsGit.autofetch"] = false;
+  sh("echo 4 > d.txt && git add . && git commit -qm four && git push -q origin main", join(base, "other"));
+  await mgr.autoFetchAll();
+  assert.equal(repo.status.branch.behind, 2);
+  rec.config["ifsGit.autofetch"] = true;
+
+  // Errors back off; an authentication failure stops it for the session, without asking
+  sh("git remote set-url origin " + join(base, "missing.git"), work);
+  await mgr.autoFetchAll();
+  const state = mgr.autoFetchState.get(repo.root);
+  assert.equal(state.failures, 1);
+  assert.ok(state.notBefore > Date.now());
+  const { startGitHttpServer } = await import("./http-git-server");
+  const server = await startGitHttpServer(base, "anna", "secret");
+  try {
+    sh(`git remote set-url origin ${server.url}/origin.git`, work);
+    mgr.credentials.originByRoot.delete(repo.root);
+    state.notBefore = 0;
+    const asked = rec.inputBoxAnswers.length;
+    rec.inputBoxAnswers.push("should-not-be-used");
+    await mgr.autoFetchAll();
+    assert.equal(state.disabled, true);
+    assert.equal(rec.inputBoxAnswers.length, asked + 1); // no credential prompt
+    rec.inputBoxAnswers.pop();
+
+    // Credentials entered with a manual Fetch: auto fetch resumes
+    rec.inputBoxAnswers.push("anna", "secret");
+    await run("ifsGit.fetch", rec.sourceControls.find((s: any) => s.label.endsWith("work")));
+    assert.equal(state.disabled, false);
+    sh("echo 5 > e.txt && git add . && git commit -qm five && git push -q origin main", join(base, "other"));
+    const behindBefore = repo.status.branch.behind;
+    await mgr.autoFetchAll();
+    assert.ok(repo.status.branch.behind > behindBefore);
+  } finally {
+    await server.close();
+    delete rec.config["ifsGit.autofetch"];
+  }
+});
+
+test("lost connection (Code for IBM i still reports it, SSH client gone): clear error, no auto fetch penalty", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ifsgit-lost-"));
+  execSync("git init -q -b main", { cwd: dir });
+  rec.inputBoxAnswers.push(dir);
+  await run("ifsGit.openRepository");
+  const sc = rec.sourceControls[rec.sourceControls.length - 1];
+  const mgr: any = managerForTests()!;
+  const client = (connection as any).client;
+  (connection as any).client = undefined;
+  try {
+    assert.equal(mgr.c4i.isConnected, false);
+    rec.messages.length = 0;
+    rec.config["ifsGit.autofetch"] = true;
+    await mgr.autoFetchAll(); // skipped: not connected
+    await run("ifsGit.refresh", sc);
+    const text = rec.messages.map((m: any) => m.text).join("\n");
+    assert.doesNotMatch(text, /execCommand/);
+  } finally {
+    (connection as any).client = client;
+    delete rec.config["ifsGit.autofetch"];
+  }
+  assert.equal(mgr.c4i.isConnected, true);
 });

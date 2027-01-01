@@ -15,6 +15,10 @@ export class CredentialManager {
   /** Credentials used during this session, by origin (avoids keychain round trips). */
   private readonly session = new Map<string, Credentials>();
 
+  private readonly changeEmitter = new vscode.EventEmitter<string>();
+  /** Fires with the origin when the user has entered new credentials for it. */
+  readonly onDidEnterCredentials = this.changeEmitter.event;
+
   constructor(private readonly context: vscode.ExtensionContext, private readonly getGit: () => Git) {}
 
   private remember(): boolean {
@@ -84,6 +88,7 @@ export class CredentialManager {
     if (this.remember()) {
       await this.context.secrets.store(SECRET_PREFIX + origin, JSON.stringify(creds));
     }
+    this.changeEmitter.fire(origin);
     return creds;
   }
 

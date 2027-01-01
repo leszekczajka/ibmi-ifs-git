@@ -58,6 +58,8 @@ Otwarte repozytoria są zapamiętywane per system i użytkownik i otwierane auto
 | `ifsGit.enableSmartCommit` | `false` | commit wszystkich zmian bez pytania, gdy nic nie jest staged |
 | `ifsGit.reloadOpenEditors` | `true` | przeładowanie otwartych edytorów po operacjach zmieniających pliki |
 | `ifsGit.rememberCredentials` | `true` | zapamiętywanie danych logowania w magazynie haseł VS Code |
+| `ifsGit.autofetch` | `false` | okresowy `git fetch` otwartych repozytoriów (tylko z zapisanymi danymi logowania i przy aktywnym oknie); pytanie pojawia się raz |
+| `ifsGit.autofetchPeriod` | `180` | odstęp między automatycznymi pobraniami w sekundach |
 | `ifsGit.mergeEditor` | `false` | otwieranie plików z konfliktem z Merge Changes w edytorze scalania 3-way |
 | `ifsGit.blame.currentLine` | `true` | autor, data i opis commita linii z kursorem, na jej końcu |
 

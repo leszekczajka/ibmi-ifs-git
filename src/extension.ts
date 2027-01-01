@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import * as posix from "path/posix";
-import { CodeForIBMi } from "./c4i";
+import { CodeForIBMi, ConnectionLostError } from "./c4i";
 import { GitContentProvider, toGitUri } from "./content";
 import { Git, GitError, RootLookup, repositoryNameOf } from "./git";
 import { CredentialManager } from "./credentials";
@@ -44,6 +44,11 @@ export async function activate(context: vscode.ExtensionContext) {
   }
 }
 
+/** For tests only. */
+export function managerForTests(): RepositoryManager | undefined {
+  return manager;
+}
+
 export function deactivate() {
   manager = undefined;
 }
@@ -62,6 +67,12 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
   private readonly decorationEmitter = new vscode.EventEmitter<vscode.Uri[] | undefined>();
   readonly onDidChangeFileDecorations = this.decorationEmitter.event;
   private autoRefreshTimer: NodeJS.Timeout | undefined;
+  private autoFetchTimer: NodeJS.Timeout | undefined;
+  /** A fetch round was skipped while the window was not focused. */
+  private autoFetchPending = false;
+  /** Per repository root: auto fetch off for this session (auth failed), or the next allowed time after errors. */
+  private readonly autoFetchState = new Map<string, { disabled?: boolean; failures: number; notBefore: number }>();
+  private autoFetchAsked = false;
   private readonly statusItems: vscode.StatusBarItem[];
   /** Repository whose branch is shown in the status bar. */
   private current: Repository | undefined;
@@ -71,6 +82,10 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
     this.content = new GitContentProvider(() => (this.c4i.isConnected ? this.git : undefined));
     this.credentials = new CredentialManager(context, () => this.git);
     this.disposables.push(
+      // New credentials entered (Fetch/Pull/Push): background fetches may work again
+      this.credentials.onDidEnterCredentials(() => {
+        for (const state of this.autoFetchState.values()) state.disabled = false;
+      }),
       this.content,
       this.decorationEmitter,
       vscode.window.registerFileDecorationProvider(this),
@@ -78,12 +93,15 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
         if (e.affectsConfiguration("ifsGit")) {
           this.git = this.createGit();
           this.setupAutoRefresh();
+          this.setupAutoFetch();
         }
       }),
       vscode.workspace.onDidSaveTextDocument(doc => this.onSaved(doc.uri)),
       vscode.workspace.onDidOpenTextDocument(doc => this.autoDetect(doc.uri)),
       vscode.window.onDidChangeWindowState(state => {
-        if (state.focused) this.refreshAll(5000);
+        if (!state.focused) return;
+        this.refreshAll(5000);
+        if (this.autoFetchPending) this.autoFetchAll();
       }),
     );
     this.statusItems = [
@@ -177,6 +195,70 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
     }
   }
 
+  private autoFetchEnabled(): boolean {
+    return this.config().get<boolean>("autofetch", false);
+  }
+
+  private setupAutoFetch() {
+    if (this.autoFetchTimer) clearInterval(this.autoFetchTimer);
+    this.autoFetchTimer = undefined;
+    if (!this.autoFetchEnabled() || !this.c4i.isConnected) return;
+    const seconds = Math.max(30, this.config().get<number>("autofetchPeriod", 180));
+    this.autoFetchTimer = setInterval(() => this.autoFetchAll(), seconds * 1000);
+  }
+
+  /** One round of background fetches (see ifsGit.autofetch). */
+  async autoFetchAll(): Promise<void> {
+    if (!this.autoFetchEnabled() || !this.c4i.isConnected) return;
+    if (!vscode.window.state.focused) {
+      this.autoFetchPending = true; // done when the window is focused again
+      return;
+    }
+    this.autoFetchPending = false;
+    const period = Math.max(30, this.config().get<number>("autofetchPeriod", 180)) * 1000;
+    for (const repo of [...this.repositories.values()]) {
+      const state = this.autoFetchState.get(repo.root) ?? { failures: 0, notBefore: 0 };
+      this.autoFetchState.set(repo.root, state);
+      if (state.disabled || Date.now() < state.notBefore) continue;
+      if (!repo.status?.branch.upstream || repo.busy) continue;
+      try {
+        await repo.autoFetch();
+        state.failures = 0;
+        state.notBefore = 0;
+      } catch (e) {
+        if (e instanceof ConnectionLostError) {
+          return; // not the repository's fault; tried again after reconnecting
+        }
+        if (e instanceof GitError && e.isAuthError) {
+          state.disabled = true;
+          this.output.appendLine(`Auto fetch paused for ${repo.root}: the server needs credentials that are not saved (or were rejected). ` +
+            "Run Fetch, Pull or Push once to enter them; auto fetch then resumes.");
+        } else {
+          state.failures++;
+          // Back off after repeated errors (server unreachable...): 2, 4, 8, 16 periods
+          state.notBefore = Date.now() + period * 2 ** Math.min(state.failures, 4);
+          this.output.appendLine(`Auto fetch failed for ${repo.root} (${state.failures}x): ${errorText(e)}`);
+        }
+      }
+    }
+  }
+
+  /** Ask once whether to fetch automatically, like VS Code's Git does. */
+  private async offerAutoFetch(repo: Repository) {
+    if (this.autoFetchAsked || !repo.status?.branch.upstream) return;
+    const setting = this.config().inspect<boolean>("autofetch");
+    if (setting?.globalValue !== undefined || setting?.workspaceValue !== undefined) return;
+    if (this.context.globalState.get<boolean>("ifsGit.autofetchAsked")) return;
+    this.autoFetchAsked = true;
+    const answer = await vscode.window.showInformationMessage(
+      "Would you like IFS Git to periodically run 'git fetch' in IFS repositories, to show new commits on the server?",
+      "Yes", "No", "Ask Me Later");
+    if (answer === "Yes" || answer === "No") {
+      await this.config().update("autofetch", answer === "Yes", vscode.ConfigurationTarget.Global);
+      await this.context.globalState.update("ifsGit.autofetchAsked", true);
+    }
+  }
+
   // ---- lifecycle ----------------------------------------------------------
 
   async onConnected() {
@@ -190,9 +272,13 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
       await this.open(root, { persist: false, silent: true });
     }
     for (const doc of vscode.workspace.textDocuments) this.autoDetect(doc.uri);
+    this.setupAutoFetch();
   }
 
   onDisconnected() {
+    if (this.autoFetchTimer) clearInterval(this.autoFetchTimer);
+    this.autoFetchTimer = undefined;
+    this.autoFetchState.clear();
     for (const repo of this.repositories.values()) repo.dispose();
     this.repositories.clear();
     this.updateContext();
@@ -274,6 +360,7 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
     if (!this.current) this.select(repo);
     try {
       await repo.refresh();
+      this.offerAutoFetch(repo).catch(() => undefined);
     } catch (e) {
       vscode.window.showErrorMessage(`IFS Git: cannot read status of ${root}: ${errorText(e)}`);
     }
@@ -362,6 +449,7 @@ class RepositoryManager implements vscode.Disposable, vscode.FileDecorationProvi
 
   dispose() {
     if (this.autoRefreshTimer) clearInterval(this.autoRefreshTimer);
+    if (this.autoFetchTimer) clearInterval(this.autoFetchTimer);
     for (const repo of this.repositories.values()) repo.dispose();
     this.repositories.clear();
     this.disposables.forEach(d => d.dispose());

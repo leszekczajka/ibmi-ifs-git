@@ -64,6 +64,8 @@ Typical use: a Node.js, Python or ILE project cloned with `git clone` in PASE, e
 | `ifsGit.enableSmartCommit` | `false` | Commit all changes without asking when nothing is staged |
 | `ifsGit.reloadOpenEditors` | `true` | Reload open editors after operations that change files |
 | `ifsGit.rememberCredentials` | `true` | Remember remote credentials in VS Code's secret storage |
+| `ifsGit.autofetch` | `false` | Periodically fetch open repositories (saved credentials only, only while the window is focused); asked once |
+| `ifsGit.autofetchPeriod` | `180` | Seconds between automatic fetches |
 | `ifsGit.mergeEditor` | `false` | Open conflicted files from Merge Changes in the 3-way merge editor |
 | `ifsGit.blame.currentLine` | `true` | Show the author, date and commit message of the cursor line at its end |
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0
+
+- A dropped IBM i connection that Code for IBM i still reports as connected is now treated as disconnected, with a clear message instead of "Cannot read properties of undefined (reading 'execCommand')"
+- Auto fetch (`ifsGit.autofetch`, every `ifsGit.autofetchPeriod` seconds, default 180): open repositories that track a remote branch are fetched in the background, so new commits on the server show in the status bar (↓). Asked once, like VS Code's Git. Uses only saved credentials and never asks for them (when the server needs credentials that are not saved, it pauses, noted in Show Git Output, and resumes once they are entered with Fetch, Pull or Push), is skipped while the window is not focused (and done when it is again), and backs off after repeated errors
+
 ## 0.9.0
 
 - Folder colours no longer stay behind after a very large change, e.g. `node_modules` added to `.gitignore` in a repository where its thousands of files were untracked: above 500 changed files, all IFS Git decorations are refreshed at once

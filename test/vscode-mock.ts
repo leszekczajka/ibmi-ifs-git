@@ -127,6 +127,7 @@ const msg = (level: string) => async (text: string, ...rest: any[]) => {
 };
 
 export const window = {
+  state: { focused: true },
   visibleTextEditors: [] as any[],
   onDidChangeVisibleTextEditors(_l: any) { return { dispose() {} }; },
   createOutputChannel(_name: string) {
@@ -206,6 +207,10 @@ export const workspace = {
         return (full in recorded.config ? recorded.config[full] : def) as T;
       },
       async update(key: string, value: any) { recorded.config[`${section}.${key}`] = value; },
+      inspect(key: string) {
+        const full = `${section}.${key}`;
+        return { key: full, globalValue: full in recorded.config ? recorded.config[full] : undefined };
+      },
     };
   },
   registerTextDocumentContentProvider(scheme: string, p: any) { recorded.contentProviders.set(scheme, p); return { dispose() {} }; },

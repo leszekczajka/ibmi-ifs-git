@@ -410,6 +410,20 @@ export class Repository implements vscode.Disposable {
     return this.credentials.withCredentials(this.root, op);
   }
 
+  /** A git operation is queued or running. */
+  get busy(): boolean {
+    return this.running > 0;
+  }
+
+  /**
+   * Background fetch: only with credentials already known (never asks); an authentication
+   * failure is thrown to the caller, which stops automatic fetching for this repository.
+   */
+  async autoFetch(): Promise<void> {
+    const creds = await this.credentials.known(this.root);
+    await this.run("Fetching (auto)", () => this.git.fetch(this.root, creds));
+  }
+
   fetch() {
     return this.run("Fetching", () => this.remote(c => this.git.fetch(this.root, c)));
   }
